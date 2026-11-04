@@ -447,7 +447,7 @@ const normalizeProduct = (p) => {
     }
   };
 
-  // Add Customer — shown only after Supabase saves it (with seller association)
+  // Add Customer — shown only after Supabase saves it (with seller association and optional previous Udhaar)
   const addCustomer = async (customerData) => {
     try {
       const saved = await api.createCustomer({
@@ -457,14 +457,89 @@ const normalizeProduct = (p) => {
         address: customerData.address,
         cnic: customerData.cnic,
         seller_name: customerData.sellerName || customerData.seller_name || null,
+        notes: customerData.notes || null,
       });
       const normalized = normalizeCustomer(saved);
       setCustomers((prev) => [normalized, ...prev]);
+
+      const prevAmount = Number(customerData.previousUdhaar || customerData.previous_udhaar || 0);
+      if (prevAmount > 0) {
+        await saveSale({
+          customerId: normalized.id,
+          customerName: normalized.name,
+          customerPhone: normalized.phone,
+          sellerName: normalized.sellerName || customerData.sellerName || "",
+          items: [
+            {
+              productName: "Previous Udhaar",
+              name: "Previous Udhaar",
+              quantity: 1,
+              unitSalePrice: prevAmount,
+              subtotal: prevAmount,
+            },
+          ],
+          subtotalAmount: prevAmount,
+          discountAmount: 0,
+          taxPercent: 0,
+          taxAmount: 0,
+          grandTotal: prevAmount,
+          paidAmount: 0,
+          dueAmount: prevAmount,
+          netProfit: 0,
+          paymentMethod: "Previous Udhaar",
+          paymentStatus: "unpaid",
+          notes: customerData.notes || "Previous Udhaar / Opening Balance",
+        });
+      }
+
       return normalized;
     } catch (err) {
       notifyError(`Customer "${customerData.name}"`, err);
       return null;
     }
+  };
+
+  // Add previous / opening Udhaar to an existing customer's account
+  const addPreviousUdhaar = async (customerId, amount, note = "Previous Udhaar", sellerName = "") => {
+    const customer = (customers || []).find((c) => c.id === customerId);
+    if (!customer) {
+      alert("Customer not found.");
+      return null;
+    }
+    const numAmount = Number(amount || 0);
+    if (numAmount <= 0) {
+      alert("Enter a valid Udhaar amount greater than 0.");
+      return null;
+    }
+
+    const payload = {
+      customerId: customer.id,
+      customerName: customer.name,
+      customerPhone: customer.phone,
+      sellerName: sellerName || customer.sellerName || "",
+      items: [
+        {
+          productName: "Previous Udhaar",
+          name: "Previous Udhaar",
+          quantity: 1,
+          unitSalePrice: numAmount,
+          subtotal: numAmount,
+        },
+      ],
+      subtotalAmount: numAmount,
+      discountAmount: 0,
+      taxPercent: 0,
+      taxAmount: 0,
+      grandTotal: numAmount,
+      paidAmount: 0,
+      dueAmount: numAmount,
+      netProfit: 0,
+      paymentMethod: "Previous Udhaar",
+      paymentStatus: "unpaid",
+      notes: note || "Previous Udhaar / Opening Balance",
+    };
+
+    return await saveSale(payload);
   };
 
   // Edit a customer's details (never the balance — only sales and payments change that)
@@ -872,6 +947,7 @@ const normalizeProduct = (p) => {
         updateProduct,
         deleteProduct,
         addCustomer,
+        addPreviousUdhaar,
         payPendingAmount,
         addExpense,
         updateExpense,

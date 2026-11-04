@@ -163,6 +163,8 @@ const PendingPayments = () => {
     updateCustomer,
     deleteCustomer,
     returnSaleItems,
+    addCustomer,
+    addPreviousUdhaar,
   } = useApp();
   // Account edit / delete and returns are for the owner only (the server answers 403 to cashiers)
   const { isAdmin } = useAuth();
@@ -212,6 +214,107 @@ const PendingPayments = () => {
   const [editCust, setEditCust] = useState(null);
   const [editForm, setEditForm] = useState({ name: "", phone: "", address: "", cnic: "", sellerName: "" });
   const [isSavingCustomer, setIsSavingCustomer] = useState(false);
+
+  // Add new customer modal state
+  const [showAddCustomerModal, setShowAddCustomerModal] = useState(false);
+  const [newCustForm, setNewCustForm] = useState({
+    name: "",
+    phone: "",
+    address: "",
+    cnic: "",
+    sellerName: "",
+    previousUdhaar: "",
+    notes: "",
+  });
+  const [isCreatingCustomer, setIsCreatingCustomer] = useState(false);
+
+  const openAddCustomerModal = () => {
+    setNewCustForm({
+      name: "",
+      phone: "",
+      address: "",
+      cnic: "",
+      sellerName: SELLERS.includes(activeSeller) ? activeSeller : "",
+      previousUdhaar: "",
+      notes: "",
+    });
+    setShowAddCustomerModal(true);
+  };
+  const closeAddCustomerModal = () => {
+    if (isCreatingCustomer) return;
+    setShowAddCustomerModal(false);
+  };
+
+  const handleCreateCustomerSubmit = async (e) => {
+    e.preventDefault();
+    if (!newCustForm.name.trim() || isCreatingCustomer) return;
+    setIsCreatingCustomer(true);
+    try {
+      const created = await addCustomer({
+        name: newCustForm.name.trim(),
+        phone: newCustForm.phone.trim(),
+        address: newCustForm.address.trim(),
+        cnic: newCustForm.cnic.trim(),
+        sellerName: newCustForm.sellerName,
+        previousUdhaar: Number(newCustForm.previousUdhaar || 0),
+        notes: newCustForm.notes.trim() || "Previous Udhaar / Opening Balance",
+      });
+      if (created) {
+        const prevUdhaarNum = Number(newCustForm.previousUdhaar || 0);
+        showNotice(
+          prevUdhaarNum > 0
+            ? `Customer "${created.name}" created with ${shopSettings.currencySymbol || "Rs."} ${prevUdhaarNum.toLocaleString()} previous Udhaar.`
+            : `Customer "${created.name}" created.`
+        );
+        setShowAddCustomerModal(false);
+      }
+    } finally {
+      setIsCreatingCustomer(false);
+    }
+  };
+
+  // Add previous Udhaar modal state
+  const [prevUdhaarCust, setPrevUdhaarCust] = useState(null);
+  const [prevUdhaarAmount, setPrevUdhaarAmount] = useState("");
+  const [prevUdhaarNote, setPrevUdhaarNote] = useState("Previous Udhaar / Old Balance");
+  const [prevUdhaarSeller, setPrevUdhaarSeller] = useState("");
+  const [isSubmittingPrevUdhaar, setIsSubmittingPrevUdhaar] = useState(false);
+
+  const openAddPreviousUdhaar = (customer) => {
+    setPrevUdhaarCust(customer);
+    setPrevUdhaarAmount("");
+    setPrevUdhaarNote("Previous Udhaar / Old Balance");
+    setPrevUdhaarSeller(customer?.sellerName || (SELLERS.includes(activeSeller) ? activeSeller : ""));
+  };
+  const closeAddPreviousUdhaar = () => {
+    if (isSubmittingPrevUdhaar) return;
+    setPrevUdhaarCust(null);
+  };
+
+  const handleSavePreviousUdhaar = async (e) => {
+    e.preventDefault();
+    if (!prevUdhaarCust || isSubmittingPrevUdhaar) return;
+    const amount = Number(prevUdhaarAmount);
+    if (!amount || amount <= 0) {
+      alert("Please enter an Udhaar amount greater than 0.");
+      return;
+    }
+    setIsSubmittingPrevUdhaar(true);
+    try {
+      const res = await addPreviousUdhaar(
+        prevUdhaarCust.id,
+        amount,
+        prevUdhaarNote.trim(),
+        prevUdhaarSeller
+      );
+      if (res) {
+        showNotice(`Added ${shopSettings.currencySymbol || "Rs."} ${amount.toLocaleString()} previous Udhaar to ${prevUdhaarCust.name}.`);
+        closeAddPreviousUdhaar();
+      }
+    } finally {
+      setIsSubmittingPrevUdhaar(false);
+    }
+  };
 
   // Return modal: only the sale id and line index are kept, the sale itself is always read fresh
   const [returnTarget, setReturnTarget] = useState(null); // { saleId, index }
@@ -884,6 +987,15 @@ const PendingPayments = () => {
       <PageHeader
         title="Udhaar khata"
         description="Who owes the shop and how much. Open an account to see every bill, payment and return."
+        actions={
+          <Button
+            variant="primary"
+            icon={UserPlus}
+            onClick={openAddCustomerModal}
+          >
+            Add customer / Udhaar
+          </Button>
+        }
       />
 
       {/* Totals for the current seller selection */}
@@ -1227,6 +1339,13 @@ const PendingPayments = () => {
                   Record payment
                 </Button>
               )}
+              <Button
+                variant="danger-soft"
+                icon={Plus}
+                onClick={() => openAddPreviousUdhaar(activeHistoryCust)}
+              >
+                Add previous Udhaar
+              </Button>
               {isAdmin && (
                 <>
                   <Button variant="secondary" icon={Pencil} onClick={() => openEditCustomer(activeHistoryCust)}>
@@ -1366,7 +1485,7 @@ const PendingPayments = () => {
                           </>
                         ) : tx.isCredit ? (
                           <>
-                            <Clock size={11} aria-hidden="true" /> Udhaar bill
+                            <Clock size={11} aria-hidden="true" /> {tx.paymentMethod === "Previous Udhaar" || tx.items?.[0]?.productName === "Previous Udhaar" ? "Previous Udhaar" : "Udhaar bill"}
                           </>
                         ) : (
                           <>
@@ -1780,6 +1899,218 @@ const PendingPayments = () => {
                 ))}
               </Select>
             </Field>
+
+            <div className="rounded-xl border border-khata-200 bg-khata-50/70 p-3 flex items-center justify-between gap-3">
+              <div>
+                <p className="text-xs font-semibold text-khata-800">Need to add older / previous Udhaar?</p>
+                <p className="text-xs text-khata-700">Add past balances directly to this customer's account.</p>
+              </div>
+              <Button
+                type="button"
+                variant="danger-soft"
+                size="sm"
+                icon={Plus}
+                onClick={() => {
+                  const target = editCust;
+                  closeEditCustomer();
+                  openAddPreviousUdhaar(target);
+                }}
+              >
+                Add previous Udhaar
+              </Button>
+            </div>
+          </form>
+        </Modal>
+      )}
+
+      {/* Add previous Udhaar modal */}
+      {prevUdhaarCust && (
+        <Modal
+          open
+          onClose={closeAddPreviousUdhaar}
+          z="z-[60]"
+          size="sm"
+          title="Add previous Udhaar"
+          description="Add existing or older Udhaar balance to this customer's account."
+          footer={
+            <>
+              <Button variant="secondary" onClick={closeAddPreviousUdhaar} disabled={isSubmittingPrevUdhaar}>
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                form="udhaar-previous-form"
+                variant="danger"
+                loading={isSubmittingPrevUdhaar}
+              >
+                {isSubmittingPrevUdhaar ? "Adding…" : "Add to Udhaar"}
+              </Button>
+            </>
+          }
+        >
+          <form id="udhaar-previous-form" onSubmit={handleSavePreviousUdhaar} className="space-y-4">
+            <div className="rounded-xl bg-khata-50 px-4 py-3">
+              <div className="text-sm font-semibold text-ink">{prevUdhaarCust.name || "Customer"}</div>
+              <div className="text-xs text-khata-700 mt-1">Current Udhaar balance</div>
+              <div className="font-display text-2xl font-bold text-khata-600">
+                {cur} {Number(prevUdhaarCust.totalPending || 0).toLocaleString()}
+              </div>
+            </div>
+
+            <Field label={`Previous Udhaar amount (${cur})`} htmlFor="udhaar-prev-amount">
+              <Input
+                id="udhaar-prev-amount"
+                type="number"
+                inputMode="decimal"
+                required
+                min="1"
+                placeholder="e.g. 5000"
+                value={prevUdhaarAmount}
+                onChange={(e) => setPrevUdhaarAmount(e.target.value)}
+                className="h-12 text-lg font-semibold"
+                autoFocus
+              />
+            </Field>
+
+            <Field label="Recorded by seller" htmlFor="udhaar-prev-seller">
+              <Select
+                id="udhaar-prev-seller"
+                value={prevUdhaarSeller}
+                onChange={(e) => setPrevUdhaarSeller(e.target.value)}
+              >
+                <option value="">No seller assigned</option>
+                {SELLERS.map((s) => (
+                  <option key={s} value={s}>
+                    {s}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+
+            <Field label="Note / Reference" htmlFor="udhaar-prev-note" hint="Optional description">
+              <Input
+                id="udhaar-prev-note"
+                type="text"
+                value={prevUdhaarNote}
+                onChange={(e) => setPrevUdhaarNote(e.target.value)}
+                placeholder="e.g. Old balance from previous register"
+              />
+            </Field>
+          </form>
+        </Modal>
+      )}
+
+      {/* New customer / account modal */}
+      {showAddCustomerModal && (
+        <Modal
+          open
+          onClose={closeAddCustomerModal}
+          size="md"
+          title="New customer account"
+          description="Create a customer account and optionally set their previous Udhaar balance."
+          footer={
+            <>
+              <Button variant="secondary" onClick={closeAddCustomerModal} disabled={isCreatingCustomer}>
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                form="new-customer-form"
+                loading={isCreatingCustomer}
+                disabled={!newCustForm.name.trim()}
+              >
+                {isCreatingCustomer ? "Saving…" : "Save customer"}
+              </Button>
+            </>
+          }
+        >
+          <form id="new-customer-form" onSubmit={handleCreateCustomerSubmit} className="space-y-4">
+            <Field label="Customer Name" htmlFor="new-cust-name">
+              <Input
+                id="new-cust-name"
+                type="text"
+                required
+                placeholder="e.g. Muhammad Ali"
+                value={newCustForm.name}
+                onChange={(e) => setNewCustForm((f) => ({ ...f, name: e.target.value }))}
+                autoFocus
+              />
+            </Field>
+
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <Field label="Phone number" htmlFor="new-cust-phone">
+                <Input
+                  id="new-cust-phone"
+                  type="tel"
+                  placeholder="03xx-xxxxxxx"
+                  value={newCustForm.phone}
+                  onChange={(e) => setNewCustForm((f) => ({ ...f, phone: e.target.value }))}
+                />
+              </Field>
+              <Field label="CNIC" htmlFor="new-cust-cnic">
+                <Input
+                  id="new-cust-cnic"
+                  type="text"
+                  placeholder="xxxxx-xxxxxxx-x"
+                  value={newCustForm.cnic}
+                  onChange={(e) => setNewCustForm((f) => ({ ...f, cnic: e.target.value }))}
+                />
+              </Field>
+            </div>
+
+            <Field label="Address / Shop" htmlFor="new-cust-address">
+              <Input
+                id="new-cust-address"
+                type="text"
+                placeholder="e.g. Main Bazaar, Shop #12"
+                value={newCustForm.address}
+                onChange={(e) => setNewCustForm((f) => ({ ...f, address: e.target.value }))}
+              />
+            </Field>
+
+            <Field label="Assigned seller" htmlFor="new-cust-seller">
+              <Select
+                id="new-cust-seller"
+                value={newCustForm.sellerName}
+                onChange={(e) => setNewCustForm((f) => ({ ...f, sellerName: e.target.value }))}
+              >
+                <option value="">No seller assigned</option>
+                {SELLERS.map((s) => (
+                  <option key={s} value={s}>
+                    {s}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+
+            <div className="rounded-xl border border-khata-200 bg-khata-50/60 p-4 space-y-3">
+              <div className="text-xs font-semibold text-khata-800 uppercase tracking-wide">
+                Previous / Opening Udhaar (Purana Udhaar)
+              </div>
+              <Field label={`Previous Udhaar amount (${cur})`} htmlFor="new-cust-prev-udhaar" hint="Leave 0 if customer owes nothing">
+                <Input
+                  id="new-cust-prev-udhaar"
+                  type="number"
+                  inputMode="decimal"
+                  min="0"
+                  placeholder="0"
+                  value={newCustForm.previousUdhaar}
+                  onChange={(e) => setNewCustForm((f) => ({ ...f, previousUdhaar: e.target.value }))}
+                  className="font-semibold text-khata-700"
+                />
+              </Field>
+              {Number(newCustForm.previousUdhaar || 0) > 0 && (
+                <Field label="Opening Udhaar note" htmlFor="new-cust-notes" hint="Description for this balance">
+                  <Input
+                    id="new-cust-notes"
+                    type="text"
+                    placeholder="e.g. Opening balance from previous register"
+                    value={newCustForm.notes}
+                    onChange={(e) => setNewCustForm((f) => ({ ...f, notes: e.target.value }))}
+                  />
+                </Field>
+              )}
+            </div>
           </form>
         </Modal>
       )}

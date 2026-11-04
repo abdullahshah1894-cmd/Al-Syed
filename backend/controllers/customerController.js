@@ -12,7 +12,7 @@ exports.getCustomers = async (req, res) => {
 exports.createCustomer = async (req, res) => {
   try {
     // Only pass columns that exist in the customers table
-    const { name, phone, email, address, cnic, seller_name } = req.body;
+    const { name, phone, email, address, cnic, seller_name, notes } = req.body;
     const payload = {};
     if (name !== undefined) payload.name = name;
     if (phone !== undefined) payload.phone = phone;
@@ -20,6 +20,7 @@ exports.createCustomer = async (req, res) => {
     if (address !== undefined) payload.address = address;
     if (cnic !== undefined) payload.cnic = cnic;
     if (seller_name !== undefined) payload.seller_name = seller_name;
+    if (notes !== undefined) payload.notes = notes;
 
     const { data, error } = await supabase
       .from("customers")
@@ -44,7 +45,7 @@ exports.updateCustomer = async (req, res) => {
     }
 
     // Strip unknown fields before update
-    const allowed = ["name", "phone", "email", "address", "cnic", "seller_name", "total_purchases", "outstanding_balance", "is_deleted"];
+    const allowed = ["name", "phone", "email", "address", "cnic", "seller_name", "notes", "total_purchases", "outstanding_balance", "is_deleted"];
     const updateBody = {};
     allowed.forEach((k) => { if (req.body[k] !== undefined) updateBody[k] = req.body[k]; });
 
