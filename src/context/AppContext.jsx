@@ -91,6 +91,8 @@ export const AppProvider = ({ children }) => {
   };
   const [suppliers, setSuppliers] = useState([]);
   const [supplierTransactions, setSupplierTransactions] = useState([]);
+  const [dealers, setDealers] = useState([]);
+  const [dealerTransactions, setDealerTransactions] = useState([]);
   // Why the screens would be empty: null, "unreachable" (the server could not give the data) or "empty"
   const [dataProblem, setDataProblem] = useState(null);
 
@@ -242,6 +244,34 @@ const normalizeProduct = (p) => {
     createdAt: t.created_at,
   });
 
+  const normalizeDealer = (d) => ({
+    id: d.id,
+    name: d.name,
+    location: d.location || "",
+    phone: d.phone || "",
+    notes: d.notes || "",
+    openingBalance: Number(d.opening_balance || 0),
+    totalSold: Number(d.total_sold || 0),
+    totalPaid: Number(d.total_paid || 0),
+    totalReplaced: Number(d.total_replaced || 0),
+    balance: Number(d.balance || 0),
+    lastActivity: d.last_activity || "",
+    createdAt: d.created_at,
+  });
+
+  const normalizeDealerTx = (t) => ({
+    id: t.id,
+    dealerId: t.dealer_id,
+    type: t.type,
+    date: t.date,
+    invoiceNumber: t.invoice_number || "",
+    items: t.items || [],
+    total: Number(t.total || 0),
+    paid: Number(t.paid || 0),
+    notes: t.notes || "",
+    createdAt: t.created_at,
+  });
+
   const normalizeExpense = (e) => ({
     id: e.id,
     title: e.title,
@@ -301,6 +331,8 @@ const normalizeProduct = (p) => {
       setExpenses([]);
       setSuppliers([]);
       setSupplierTransactions([]);
+      setDealers([]);
+      setDealerTransactions([]);
       setActiveSeller("All Sellers");
       setDataProblem(null);
     }
@@ -310,7 +342,7 @@ const normalizeProduct = (p) => {
     let cancelled = false;
     const fetchAllData = async () => {
       try {
-        const [dbProducts, dbSales, dbCustomers, dbWarranties, dbIssues, dbExpenses, dbSettings, dbSuppliers] = await Promise.all([
+        const [dbProducts, dbSales, dbCustomers, dbWarranties, dbIssues, dbExpenses, dbSettings, dbSuppliers, dbDealers] = await Promise.all([
           api.getProducts(),
           api.getSales(),
           api.getCustomers(),
@@ -320,12 +352,17 @@ const normalizeProduct = (p) => {
           api.getSettings(),
           // Suppliers are owner-only on the server; a cashier would only get "not allowed"
           isAdmin ? api.getSuppliers() : Promise.resolve(null),
+          api.getDealers ? api.getDealers() : Promise.resolve(null),
         ]);
         if (cancelled) return;
 
         if (dbSuppliers && Array.isArray(dbSuppliers.suppliers)) {
           setSuppliers(dbSuppliers.suppliers.map(normalizeSupplier));
           setSupplierTransactions((dbSuppliers.transactions || []).map(normalizeSupplierTx));
+        }
+        if (dbDealers && Array.isArray(dbDealers.dealers)) {
+          setDealers(dbDealers.dealers.map(normalizeDealer));
+          setDealerTransactions((dbDealers.transactions || []).map(normalizeDealerTx));
         }
         if (dbSettings && typeof dbSettings === "object" && Object.keys(dbSettings).length > 0) {
           setShopSettings((prev) => ({ ...prev, ...dbSettings }));
@@ -889,6 +926,132 @@ const normalizeProduct = (p) => {
     }
   };
 
+  // ── Customer Bill Item Replacement ─────────────────────────────────────────
+  const replaceSaleItem = async (saleId, replaceData) => {
+    try {
+      const saved = await api.replaceSaleItem(saleId, replaceData);
+      afterBillChange(saved);
+      return normalizeSale(saved);
+    } catch (err) {
+      notifyError("Item replacement", err);
+      return null;
+    }
+  };
+
+  // ── Dealers ────────────────────────────────────────────────────────────────
+  const refreshDealers = async () => {
+    try {
+      const data = await api.getDealers();
+      if (data && Array.isArray(data.dealers)) {
+        setDealers(data.dealers.map(normalizeDealer));
+        setDealerTransactions((data.transactions || []).map(normalizeDealerTx));
+      }
+    } catch (err) {
+      console.warn("[AppContext] Refresh dealers failed:", err.message);
+    }
+  };
+
+  const addDealer = async (data) => {
+    try {
+      const saved = await api.createDealer({
+        name: data.name,
+        location: data.location,
+        phone: data.phone || null,
+        notes: data.notes || null,
+        opening_balance: Number(data.openingBalance || 0),
+      });
+      await refreshDealers();
+      return normalizeDealer(saved);
+    } catch (err) {
+      notifyError(`Dealer "${data.name}"`, err);
+      return null;
+    }
+  };
+
+  const updateDealer = async (id, data) => {
+    try {
+      await api.updateDealer(id, {
+        name: data.name,
+        location: data.location,
+        phone: data.phone || null,
+        notes: data.notes || null,
+        opening_balance: Number(data.openingBalance || 0),
+      });
+      await refreshDealers();
+      return true;
+    } catch (err) {
+      notifyError("Dealer update", err);
+      return false;
+    }
+  };
+
+  const deleteDealer = async (id) => {
+    try {
+      await api.deleteDealer(id);
+      await refreshDealers();
+      return true;
+    } catch (err) {
+      notifyError("Dealer delete", err);
+      return false;
+    }
+  };
+
+  const addDealerSale = async (dealerId, data) => {
+    try {
+      const saved = await api.addDealerSale(dealerId, data);
+      await refreshDealers();
+      return normalizeDealerTx(saved);
+    } catch (err) {
+      notifyError("Dealer sale entry", err);
+      return null;
+    }
+  };
+
+  const addDealerPayment = async (dealerId, data) => {
+    try {
+      const saved = await api.addDealerPayment(dealerId, data);
+      await refreshDealers();
+      return normalizeDealerTx(saved);
+    } catch (err) {
+      notifyError("Dealer payment entry", err);
+      return null;
+    }
+  };
+
+  const addDealerReplace = async (dealerId, data) => {
+    try {
+      const saved = await api.addDealerReplace(dealerId, data);
+      await refreshDealers();
+      refreshInBackground(refreshProducts);
+      return normalizeDealerTx(saved);
+    } catch (err) {
+      notifyError("Dealer replacement entry", err);
+      return null;
+    }
+  };
+
+  const updateDealerTransaction = async (txId, data) => {
+    try {
+      await api.updateDealerTransaction(txId, data);
+      await refreshDealers();
+      return true;
+    } catch (err) {
+      notifyError("Dealer transaction update", err);
+      return false;
+    }
+  };
+
+  const deleteDealerTransaction = async (txId) => {
+    try {
+      await api.deleteDealerTransaction(txId);
+      await refreshDealers();
+      return true;
+    } catch (err) {
+      notifyError("Dealer transaction delete", err);
+      return false;
+    }
+  };
+
   // ── Shop Settings ──────────────────────────────────────────────────────────
   const saveShopSettings = async (newSettings) => {
     try {
@@ -975,6 +1138,18 @@ const normalizeProduct = (p) => {
         addSupplierPayment,
         updateSupplierTransaction,
         deleteSupplierTransaction,
+        replaceSaleItem,
+        dealers,
+        dealerTransactions,
+        refreshDealers,
+        addDealer,
+        updateDealer,
+        deleteDealer,
+        addDealerSale,
+        addDealerPayment,
+        addDealerReplace,
+        updateDealerTransaction,
+        deleteDealerTransaction,
       }}
     >
       {children}

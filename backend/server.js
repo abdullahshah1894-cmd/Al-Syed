@@ -88,6 +88,7 @@ app.use("/api/warranties", require("./routes/warrantyRoutes"));
 app.use("/api/issues", require("./routes/issueRoutes"));
 app.use("/api/expenses", require("./routes/expenseRoutes"));
 app.use("/api/suppliers", requireAdmin, require("./routes/supplierRoutes"));
+app.use("/api/dealers", require("./routes/dealerRoutes"));
 app.use("/api/settings", require("./routes/settingsRoutes"));
 
 // Unknown API path: answer instead of hanging

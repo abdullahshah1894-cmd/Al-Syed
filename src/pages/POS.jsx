@@ -16,6 +16,14 @@ const cx = (...parts) => parts.filter(Boolean).join(" ");
 // "Rs. 12,500" for the big totals (the number and the currency are styled separately)
 const fmt = (n) => (Number(n) || 0).toLocaleString("en-PK", { maximumFractionDigits: 2 });
 
+const canonicalSeller = (name) => {
+  if (!name) return "";
+  const s = String(name).trim().toLowerCase();
+  if (s === "azeez" || s === "aziz") return "Aziz";
+  if (s === "mubashir" || s === "mubasher") return "Mubashir";
+  return name.trim();
+};
+
 // Kept for older importers; the helper now lives in utils/shareImage
 // eslint-disable-next-line react-refresh/only-export-components
 export { formatWAPhone } from "../utils/shareImage";
@@ -144,6 +152,7 @@ const POS = () => {
   // A kept cart is checked against the stock once products are loaded
   const [stockCheckPending, setStockCheckPending] = useState(() => (draft?.cart || []).length > 0);
   const [cartNotice, setCartNotice] = useState("");
+  const [sellerNotice, setSellerNotice] = useState("");
   if (stockCheckPending && products.length > 0) {
     setStockCheckPending(false);
     const { kept, dropped } = checkCartStock(cart, products);
@@ -433,6 +442,20 @@ const POS = () => {
   const changeDue = cashGiven > currentSaleTotal ? cashGiven - currentSaleTotal : 0;
   const cashShort = cashGiven > 0 && cashGiven < currentSaleTotal;
 
+  // Actual cost & profit calculation
+  const totalCost = cart.reduce((sum, item) => {
+    const prod = products.find((p) => p.id === item.product);
+    const cost = Number(item.unitPurchasePrice ?? prod?.purchasePrice ?? 0);
+    return sum + cost * (Number(item.quantity) || 1);
+  }, 0);
+  const expectedProfit = (subtotal - discountAmount) - totalCost;
+  const hasLossItem = cart.some((item) => {
+    const prod = products.find((p) => p.id === item.product);
+    const cost = Number(item.unitPurchasePrice ?? prod?.purchasePrice ?? 0);
+    const price = Number(item.unitSalePrice) || 0;
+    return price > 0 && price < cost;
+  });
+
   // Set the price of every unit of one product in the cart
   const setCartPrice = (productId, value) => {
     const price = value === "" ? "" : Math.max(0, Number(value) || 0);
@@ -640,9 +663,37 @@ const POS = () => {
   const cartCountLabel = `${cartCount} item${cartCount === 1 ? "" : "s"}`;
   const sellerOptions = SELLERS.map((s) => ({ value: s, label: s }));
   const pickSeller = (seller) => {
+    if (selectedCustomer && selectedCustomer.sellerName) {
+      const custSeller = canonicalSeller(selectedCustomer.sellerName);
+      const chosenSeller = canonicalSeller(seller);
+      if (custSeller && custSeller !== chosenSeller) {
+        setSellerNotice(`Notice: Customer "${selectedCustomer.name}" belongs to seller "${selectedCustomer.sellerName}". Switched back to ${selectedCustomer.sellerName}. Clear customer first if you want to switch seller.`);
+        return;
+      }
+    }
+    setSellerNotice("");
     setSelectedSeller(seller);
     setSelectedCustomer(null);
     setCustomerSearch("");
+  };
+
+  const handleSelectCustomer = (cust) => {
+    if (cust && cust.sellerName) {
+      const custSeller = canonicalSeller(cust.sellerName);
+      const currentSeller = canonicalSeller(selectedSeller);
+      if (custSeller && custSeller !== currentSeller) {
+        const targetSeller = SELLERS.find((s) => canonicalSeller(s) === custSeller) || cust.sellerName;
+        setSelectedSeller(targetSeller);
+        setSellerNotice(`Notice: Customer "${cust.name}" belongs to seller "${targetSeller}". Automatically switched seller to ${targetSeller}.`);
+      } else {
+        setSellerNotice("");
+      }
+    } else {
+      setSellerNotice("");
+    }
+    setSelectedCustomer(cust);
+    setCustomerSearch(cust.name);
+    setShowCustomerDropdown(false);
   };
 
   return (
@@ -749,6 +800,23 @@ const POS = () => {
             </Button>
           </div>
 
+          {sellerNotice && (
+            <div className="flex items-start justify-between gap-2 p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs">
+              <div className="flex items-start gap-1.5 min-w-0">
+                <AlertCircle size={14} className="text-amber-600 shrink-0 mt-0.5" />
+                <span>{sellerNotice}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSellerNotice("")}
+                className="text-amber-700 hover:text-amber-900 font-bold px-1"
+                aria-label="Dismiss notice"
+              >
+                ×
+              </button>
+            </div>
+          )}
+
           <div className="relative" ref={customerDropdownRef}>
             <div
               className={cx(
@@ -766,6 +834,7 @@ const POS = () => {
                 onChange={(e) => {
                   setCustomerSearch(e.target.value);
                   setSelectedCustomer(null);
+                  setSellerNotice("");
                   setShowCustomerDropdown(true);
                 }}
                 onClick={() => setShowCustomerDropdown(true)}
@@ -775,7 +844,7 @@ const POS = () => {
                 <button
                   type="button"
                   aria-label="Clear customer"
-                  onClick={(e) => { e.stopPropagation(); setSelectedCustomer(null); setCustomerSearch(""); }}
+                  onClick={(e) => { e.stopPropagation(); setSelectedCustomer(null); setCustomerSearch(""); setSellerNotice(""); }}
                   className="h-8 w-8 inline-flex items-center justify-center rounded-lg text-muted hover:bg-sunken hover:text-ink"
                 >
                   <X size={15} />
@@ -799,11 +868,7 @@ const POS = () => {
                         type="button"
                         key={cust.id}
                         className="w-full text-left px-3 py-2.5 hover:bg-sunken flex items-start justify-between gap-2"
-                        onClick={() => {
-                          setSelectedCustomer(cust);
-                          setCustomerSearch(cust.name);
-                          setShowCustomerDropdown(false);
-                        }}
+                        onClick={() => handleSelectCustomer(cust)}
                       >
                         <span className="min-w-0">
                           <span className="block text-sm font-semibold text-ink truncate">{cust.name}</span>
@@ -857,8 +922,22 @@ const POS = () => {
               description="Tap a product to add it to this bill."
             />
           ) : (
-            groupedCart.map((item) => (
-              <div key={item.product} className="rounded-xl border border-line p-3 space-y-2">
+            groupedCart.map((item) => {
+              const prod = products.find((p) => p.id === item.product);
+              const cost = Number(item.unitPurchasePrice ?? prod?.purchasePrice ?? 0);
+              const salePrice = Number(item.unitSalePrice) || 0;
+              const isPriced = salePrice > 0;
+              const unitDiff = salePrice - cost;
+              const isLoss = isPriced && unitDiff < 0;
+              const isProfit = isPriced && unitDiff > 0;
+
+              return (
+              <div
+                key={item.product}
+                className={`rounded-xl border p-3 space-y-2 transition-colors ${
+                  isLoss ? "border-red-300 bg-red-50/20" : "border-line"
+                }`}
+              >
                 <div className="flex items-start gap-2">
                   <div className="flex-1 min-w-0">
                     <div className="font-semibold text-ink text-sm leading-snug truncate">{item.productName}</div>
@@ -874,23 +953,60 @@ const POS = () => {
                   />
                 </div>
 
-                <label className="flex items-center gap-2 text-xs text-muted">
-                  <span className="shrink-0">Price each</span>
-                  <input
-                    type="number"
-                    min="1"
-                    inputMode="numeric"
-                    aria-label={`Price of ${item.productName}`}
-                    value={item.unitSalePrice === 0 ? "" : item.unitSalePrice}
-                    placeholder="Enter price"
-                    onChange={(e) => setCartPrice(item.product, e.target.value)}
-                    className={`h-9 w-full rounded-lg border px-2.5 text-sm font-semibold text-ink tabular-nums focus:outline-none focus:ring-2 ${
-                      Number(item.unitSalePrice) > 0
-                        ? "border-line-strong focus:border-brand-500 focus:ring-brand-100"
-                        : "border-saffron-400 bg-saffron-50 focus:border-saffron-500 focus:ring-saffron-100"
-                    }`}
-                  />
-                </label>
+                <div className="space-y-1.5">
+                  <label className="flex items-center gap-2 text-xs text-muted">
+                    <span className="shrink-0 font-medium">Sale Price</span>
+                    <input
+                      type="number"
+                      min="1"
+                      inputMode="numeric"
+                      aria-label={`Price of ${item.productName}`}
+                      value={item.unitSalePrice === 0 ? "" : item.unitSalePrice}
+                      placeholder="Enter price"
+                      onChange={(e) => setCartPrice(item.product, e.target.value)}
+                      className={`h-9 w-full rounded-lg border px-2.5 text-sm font-semibold tabular-nums focus:outline-none focus:ring-2 ${
+                        isLoss
+                          ? "border-red-400 bg-red-50 text-red-900 focus:border-red-500 focus:ring-red-100"
+                          : isPriced
+                          ? "border-line-strong text-ink focus:border-brand-500 focus:ring-brand-100"
+                          : "border-saffron-400 bg-saffron-50 text-ink focus:border-saffron-500 focus:ring-saffron-100"
+                      }`}
+                    />
+                  </label>
+
+                  {/* Actual cost vs sale price: Profit & Loss breakdown */}
+                  <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] pt-0.5">
+                    <span className="text-muted">
+                      Actual cost: <span className="font-semibold text-ink">Rs. {fmt(cost)}</span>
+                    </span>
+                    {isPriced && (
+                      <span
+                        className={`font-semibold px-2 py-0.5 rounded-full ${
+                          isLoss
+                            ? "bg-red-100 text-red-700 border border-red-200"
+                            : isProfit
+                            ? "bg-emerald-100 text-emerald-700 border border-emerald-200"
+                            : "bg-slate-100 text-slate-700"
+                        }`}
+                      >
+                        {isLoss
+                          ? `Loss: -Rs. ${fmt(Math.abs(unitDiff))}`
+                          : isProfit
+                          ? `Profit: +Rs. ${fmt(unitDiff)}`
+                          : "Break-even (Rs. 0)"}
+                      </span>
+                    )}
+                  </div>
+
+                  {isLoss && (
+                    <div className="flex items-center gap-1.5 p-1.5 rounded-lg bg-red-50 border border-red-200 text-red-700 text-[11px] font-medium leading-tight">
+                      <AlertCircle size={13} className="shrink-0 text-red-500" />
+                      <span>
+                        Selling below actual cost of Rs. {fmt(cost)}! Loss of Rs. {fmt(Math.abs(unitDiff) * item.quantity)} ({item.quantity} unit{item.quantity > 1 ? "s" : ""}).
+                      </span>
+                    </div>
+                  )}
+                </div>
 
                 {item.imeisArray && item.imeisArray.length > 0 ? (
                   <div className="flex flex-wrap gap-1.5">
@@ -923,11 +1039,11 @@ const POS = () => {
                       variant="secondary"
                       onClick={() => item.cartIds.forEach((id) => updateCartQuantity(id, 1))}
                     />
-
                   </div>
                 )}
               </div>
-            ))
+            );
+            })
           )}
         </div>
 
@@ -974,6 +1090,12 @@ const POS = () => {
                 {discountAmount > 0 && <span>Discount − Rs. {fmt(discountAmount)}</span>}
               </div>
             )}
+            <div className="mt-2.5 pt-2 border-t border-brand-500/40 text-xs flex items-center justify-between">
+              <span className="text-brand-100">Actual Cost: Rs. {fmt(totalCost)}</span>
+              <span className={`font-bold ${expectedProfit < 0 ? "text-amber-300" : "text-emerald-200"}`}>
+                {expectedProfit >= 0 ? `Profit: +Rs. ${fmt(expectedProfit)}` : `Loss: -Rs. ${fmt(Math.abs(expectedProfit))}`}
+              </span>
+            </div>
             <button
               type="button"
               onClick={handleCheckoutClick}
@@ -1072,6 +1194,15 @@ const POS = () => {
               </p>
             )}
           </div>
+
+          {hasLossItem && (
+            <div className="flex items-start gap-2 p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs">
+              <AlertCircle size={16} className="shrink-0 mt-0.5 text-red-600" />
+              <div>
+                <span className="font-bold">Selling at a loss:</span> One or more items in this bill are priced below actual purchase cost. Expected net {expectedProfit >= 0 ? "profit" : "loss"} on this bill is Rs. {fmt(Math.abs(expectedProfit))}.
+              </div>
+            </div>
+          )}
 
           <div>
             <p className="text-xs font-semibold text-ink-soft mb-1.5">Payment method</p>

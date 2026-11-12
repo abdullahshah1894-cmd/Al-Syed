@@ -4,6 +4,7 @@ import { useApp, SELLERS } from "../context/AppContext";
 import { useAuth } from "../context/AuthContext";
 import { Receipt, Search, Printer, Eye, X, Smartphone, Pencil, Trash2, RotateCcw, AlertCircle, Undo2 } from "lucide-react";
 import ReturnItemsModal from "../components/ReturnItemsModal";
+import ReplaceItemModal from "../components/ReplaceItemModal";
 import { useShareImage } from "../components/useShareImage";
 import { printElement } from "../services/printReceipt";
 import { Page, PageHeader, Card, Badge, Money, Button, IconButton, Field, Input, Select, Textarea, Segmented, TableWrap, Th, Td, EmptyState, Modal, inputClass } from "../components/ui";
@@ -100,6 +101,8 @@ const Bills = () => {
   // Bill whose items are being returned (owner only)
   const [returningId, setReturningId] = useState(null);
   const returningBill = returningId ? (allSales || sales).find((s) => s.id === returningId) || null : null;
+  const [replacingId, setReplacingId] = useState(null);
+  const replacingBill = replacingId ? (allSales || sales).find((s) => s.id === replacingId) || null : null;
   const selectedBillModal = selectedBillId ? (allSales || sales).find((s) => s.id === selectedBillId) || null : null;
   const [openShare, shareDialog] = useShareImage();
 
@@ -713,9 +716,14 @@ const Bills = () => {
               <Button variant="secondary" onClick={() => setSelectedBillId(null)}>Close</Button>
             </div>
             {isAdmin && !isSettlement(selectedBillModal) && (selectedBillModal.items || []).some((i) => Number(i.returnedQty || 0) < Math.max(1, Number(i.quantity || i.qty || 1))) && (
-              <Button variant="danger-soft" icon={Undo2} onClick={() => setReturningId(selectedBillModal.id)} className="w-full">
-                Return items
-              </Button>
+              <div className="grid grid-cols-2 gap-2">
+                <Button variant="danger-soft" icon={Undo2} onClick={() => setReturningId(selectedBillModal.id)} className="w-full">
+                  Return items
+                </Button>
+                <Button variant="secondary" icon={RotateCcw} onClick={() => setReplacingId(selectedBillModal.id)} className="w-full">
+                  Replace item
+                </Button>
+              </div>
             )}
             {isAdmin && (
               <div className="grid grid-cols-2 gap-2">
@@ -743,6 +751,15 @@ const Bills = () => {
         currency={currency}
         onClose={() => setReturningId(null)}
         onDone={() => setReturningId(null)}
+      />
+    )}
+
+    {isAdmin && replacingBill && (
+      <ReplaceItemModal
+        sale={replacingBill}
+        currency={currency}
+        onClose={() => setReplacingId(null)}
+        onDone={() => setReplacingId(null)}
       />
     )}
 

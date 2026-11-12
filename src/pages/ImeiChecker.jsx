@@ -215,7 +215,7 @@ const ImeiChecker = () => {
           </div>
           {row("Bill", sale.billNumber, "font-mono font-semibold text-brand-700")}
           {row("Sale date", fmtDate(sale.createdAt))}
-          {row("Seller", sale.sellerName || "—")}
+          {row("Seller", sale.sellerName ? <Badge tone="brand">{sale.sellerName}</Badge> : "Store")}
           {row("Sold for", price !== null ? `${curr} ${price.toLocaleString()}` : "—", "font-semibold text-ink")}
           {row("Payment", sale.paymentMethod || "—")}
           {udhaar !== null &&
@@ -344,6 +344,51 @@ const ImeiChecker = () => {
         {/* Result */}
         {hasSearched && searchResult && (
           <div className="space-y-4">
+            {/* Primary Existence Banner */}
+            {searchResult.matchedProduct ? (
+              searchResult.matchedImeiObj?.status === "in_stock" ? (
+                <div className="flex items-center gap-3 rounded-2xl bg-paid-50 border border-paid-200 p-4 text-paid-800 shadow-sm">
+                  <div className="h-10 w-10 rounded-xl bg-paid-600 text-white flex items-center justify-center shrink-0">
+                    <CheckCircle2 size={22} />
+                  </div>
+                  <div>
+                    <h3 className="font-bold text-base leading-snug">EXISTS WITH US IN STOCK</h3>
+                    <p className="text-xs text-paid-700">This product is currently available in shop inventory.</p>
+                  </div>
+                </div>
+              ) : (
+                <div className="flex items-center gap-3 rounded-2xl bg-blue-50 border border-blue-200 p-4 text-blue-800 shadow-sm">
+                  <div className="h-10 w-10 rounded-xl bg-blue-600 text-white flex items-center justify-center shrink-0">
+                    <CheckCircle2 size={22} />
+                  </div>
+                  <div>
+                    <h3 className="font-bold text-base leading-snug">EXISTS IN SHOP RECORDS (SOLD)</h3>
+                    <p className="text-xs text-blue-700">This product exists with us in shop history and was sold to a customer.</p>
+                  </div>
+                </div>
+              )
+            ) : searchResult.matchedSale ? (
+              <div className="flex items-center gap-3 rounded-2xl bg-blue-50 border border-blue-200 p-4 text-blue-800 shadow-sm">
+                <div className="h-10 w-10 rounded-xl bg-blue-600 text-white flex items-center justify-center shrink-0">
+                  <CheckCircle2 size={22} />
+                </div>
+                <div>
+                  <h3 className="font-bold text-base leading-snug">EXISTS IN SALE RECORDS</h3>
+                  <p className="text-xs text-blue-700">This product was sold from our shop records.</p>
+                </div>
+              </div>
+            ) : (
+              <div className="flex items-center gap-3 rounded-2xl bg-red-50 border border-red-200 p-4 text-red-800 shadow-sm">
+                <div className="h-10 w-10 rounded-xl bg-red-600 text-white flex items-center justify-center shrink-0">
+                  <XCircle size={22} />
+                </div>
+                <div>
+                  <h3 className="font-bold text-base leading-snug">DOES NOT EXIST WITH US</h3>
+                  <p className="text-xs text-red-700">No stock, purchase, or sales record exists for this IMEI in our shop.</p>
+                </div>
+              </div>
+            )}
+
             {/* Checksum check */}
             <div
               className={`flex flex-wrap items-center justify-between gap-3 rounded-xl px-4 py-3 ${

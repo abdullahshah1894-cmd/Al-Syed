@@ -49,6 +49,20 @@ const suppliers = () =>
     return { suppliers: list || [], transactions: txs || [] };
   });
 
+// Dealers and their (live) transactions
+const dealers = () =>
+  cached("dealers", "all", async () => {
+    try {
+      const [list, txs] = await Promise.all([
+        fetchAll(() => supabase.from("dealers").select("*").eq("is_deleted", false).order("name", { ascending: true })),
+        fetchAll(() => supabase.from("dealer_transactions").select("*").eq("is_deleted", false).order("date", { ascending: false })),
+      ]);
+      return { dealers: list || [], transactions: txs || [] };
+    } catch {
+      return { dealers: [], transactions: [] };
+    }
+  });
+
 // Ledger rows for a date range. Item rows without an invoice are left out: older builds saved one
 // per scan with no link.
 const ledger = (from, to) =>
@@ -73,11 +87,11 @@ const todaysLedger = () => {
 
 // Load the lists every screen needs, so the first person to open the app does not wait for them
 const warmUp = () =>
-  Promise.allSettled([products(), sales(), customers(), warranties(), settings(), expenses(), issues(), suppliers(), todaysLedger()]);
+  Promise.allSettled([products(), sales(), customers(), warranties(), settings(), expenses(), issues(), suppliers(), dealers(), todaysLedger()]);
 
 // Reload these right after a write changes them (other ledger date ranges load when asked for)
-Object.entries({ products, sales, customers, warranties, settings, expenses, issues, suppliers, ledger: todaysLedger }).forEach(
+Object.entries({ products, sales, customers, warranties, settings, expenses, issues, suppliers, dealers, ledger: todaysLedger }).forEach(
   ([group, load]) => registerWarmer(group, load)
 );
 
-module.exports = { products, sales, customers, warranties, expenses, issues, settings, suppliers, ledger, warmUp };
+module.exports = { products, sales, customers, warranties, expenses, issues, settings, suppliers, dealers, ledger, warmUp };

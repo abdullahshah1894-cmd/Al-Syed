@@ -94,6 +94,198 @@ exports.updateSale = async (req, res) => {
   }
 };
 
+// Replace an item on a bill with another product (customer exchange)
+exports.replaceItem = async (req, res) => {
+  try {
+    const saleId = req.params.id;
+    if (!UUID_REGEX.test(saleId)) return res.status(400).json({ error: "Invalid bill id" });
+
+    const {
+      returnIndex,
+      returnQty = 1,
+      returnImeis = [],
+      replacementProductId,
+      replacementQty = 1,
+      replacementImeis = [],
+      replacementPrice,
+      note = "",
+    } = req.body;
+
+    const { data: sale, error: saleErr } = await supabase.from("sales").select("*").eq("id", saleId).single();
+    if (saleErr || !sale) return res.status(404).json({ error: "Bill not found" });
+
+    const items = sale.items || [];
+    const returnItem = items[returnIndex];
+    if (!returnItem) return res.status(400).json({ error: "Item not found on this bill" });
+
+    const numReturnQty = Math.max(1, Number(returnQty) || 1);
+    const oldUnitPrice = Number(returnItem.unitSalePrice || returnItem.price || (Number(returnItem.subtotal || 0) / Math.max(1, Number(returnItem.quantity || 1))));
+    const oldTotal = oldUnitPrice * numReturnQty;
+
+    const now = new Date().toISOString();
+    const today = new Date().toLocaleDateString("en-CA");
+
+    // 1. Restock the returned item
+    const returnPid = returnItem.productId || returnItem.product || returnItem.id;
+    if (returnPid && UUID_REGEX.test(returnPid)) {
+      const { data: oldProd } = await supabase.from("products").select("id, quantity, imeis").eq("id", returnPid).maybeSingle();
+      if (oldProd) {
+        let oldImeis = oldProd.imeis || [];
+        if (returnImeis.length > 0 && Array.isArray(oldImeis)) {
+          oldImeis = oldImeis.map((u) => {
+            if (returnImeis.some((k) => k && [u.imei, u.imei1, u.imei2].includes(k))) {
+              return { ...u, status: "in_stock", returnedAt: now };
+            }
+            return u;
+          });
+          const leftCount = oldImeis.filter((u) => u.status === "in_stock").length;
+          await supabase.from("products").update({ imeis: oldImeis, quantity: leftCount, updated_at: now }).eq("id", returnPid);
+          for (const k of returnImeis) {
+            await supabase.from("warranties").update({ status: "Void" }).eq("sale_id", saleId).eq("imei", k);
+          }
+        } else {
+          await supabase.from("products").update({ quantity: Number(oldProd.quantity || 0) + numReturnQty, updated_at: now }).eq("id", returnPid);
+        }
+      }
+    }
+
+    // 2. Fetch and deduct replacement product
+    if (!replacementProductId || !UUID_REGEX.test(replacementProductId)) {
+      return res.status(400).json({ error: "Valid replacement product is required" });
+    }
+    const { data: newProd, error: newProdErr } = await supabase.from("products").select("*").eq("id", replacementProductId).single();
+    if (newProdErr || !newProd) return res.status(404).json({ error: "Replacement product not found" });
+
+    const numNewQty = Math.max(1, Number(replacementQty) || 1);
+    let newImeis = newProd.imeis || [];
+    if (replacementImeis.length > 0 && Array.isArray(newImeis)) {
+      newImeis = newImeis.map((u) => {
+        if (replacementImeis.some((k) => k && [u.imei, u.imei1, u.imei2].includes(k))) {
+          return { ...u, status: "sold", soldInSale: saleId, soldAt: now };
+        }
+        return u;
+      });
+      const inStockCount = newImeis.filter((u) => u.status === "in_stock").length;
+      await supabase.from("products").update({ imeis: newImeis, quantity: inStockCount, updated_at: now }).eq("id", replacementProductId);
+
+      // Create warranty for new phone
+      for (const k of replacementImeis) {
+        const warrantyDuration = Number(newProd.warranty_duration ?? 12);
+        const expiryDate = new Date();
+        expiryDate.setMonth(expiryDate.getMonth() + warrantyDuration);
+        await supabase.from("warranties").insert([{
+          imei: k,
+          product_id: newProd.id,
+          product_name: newProd.name,
+          brand: newProd.brand,
+          model: newProd.model,
+          customer_name: sale.customer_name,
+          customer_phone: sale.customer_phone,
+          purchase_date: today,
+          warranty_duration: warrantyDuration,
+          warranty_start_date: today,
+          warranty_expiry_date: expiryDate.toLocaleDateString("en-CA"),
+          warranty_type: newProd.warranty_type || "Official Brand Warranty",
+          status: "Active",
+          sale_id: saleId,
+        }]);
+      }
+    } else {
+      await supabase.from("products").update({ quantity: Math.max(0, Number(newProd.quantity || 0) - numNewQty), updated_at: now }).eq("id", replacementProductId);
+    }
+
+    const newUnitPrice = replacementPrice !== undefined ? Number(replacementPrice) : Number(newProd.sale_price || 0);
+    const newTotal = newUnitPrice * numNewQty;
+    const diff = newTotal - oldTotal;
+
+    // 3. Update items array
+    const updatedItems = [...items];
+    const prevReturnedQty = Number(returnItem.returnedQty || 0);
+    const prevReturnedImeis = returnItem.returnedImeis || [];
+    updatedItems[returnIndex] = {
+      ...returnItem,
+      returnedQty: prevReturnedQty + numReturnQty,
+      returnedImeis: [...prevReturnedImeis, ...returnImeis],
+    };
+
+    const replacementLine = {
+      productId: newProd.id,
+      product: newProd.id,
+      productName: newProd.name,
+      brand: newProd.brand,
+      model: newProd.model,
+      category: newProd.category,
+      quantity: numNewQty,
+      unitSalePrice: newUnitPrice,
+      unitPurchasePrice: Number(newProd.purchase_price || 0),
+      subtotal: newTotal,
+      imeisArray: replacementImeis,
+      imei: replacementImeis[0] || null,
+      replacedFor: returnItem.productName || returnItem.name,
+    };
+    updatedItems.push(replacementLine);
+
+    const oldReturns = sale.returns || [];
+    const newReturnEntry = {
+      type: "replace",
+      returnedItem: returnItem.productName || returnItem.name,
+      returnedImeis: returnImeis,
+      returnAmount: oldTotal,
+      replacementItem: newProd.name,
+      replacementImeis: replacementImeis,
+      replacementAmount: newTotal,
+      difference: diff,
+      note: note || "Customer item replacement",
+      by: byName(req),
+      date: today,
+      at: now,
+    };
+
+    const newGrandTotal = Math.max(0, Number(sale.grand_total || 0) + diff);
+    const newDueAmount = Math.max(0, Number(sale.due_amount || 0) + diff);
+
+    const oldItemCost = Number(returnItem.unitPurchasePrice || 0) * numReturnQty;
+    const newItemCost = Number(newProd.purchase_price || 0) * numNewQty;
+    const profitDiff = (newTotal - newItemCost) - (oldTotal - oldItemCost);
+    const newProfit = Number(sale.net_profit || 0) + profitDiff;
+
+    const { data: updatedSale, error: updateErr } = await supabase
+      .from("sales")
+      .update({
+        items: updatedItems,
+        grand_total: newGrandTotal,
+        due_amount: newDueAmount,
+        net_profit: newProfit,
+        returns: [...oldReturns, newReturnEntry],
+        updated_at: now,
+      })
+      .eq("id", saleId)
+      .select()
+      .single();
+
+    if (updateErr) throw new Error(updateErr.message);
+
+    // 4. Update customer balance if linked
+    if (sale.customer_id && diff !== 0) {
+      const { data: cust } = await supabase.from("customers").select("id, total_purchases, outstanding_balance").eq("id", sale.customer_id).single();
+      if (cust) {
+        await supabase
+          .from("customers")
+          .update({
+            total_purchases: Math.max(0, Number(cust.total_purchases || 0) + diff),
+            outstanding_balance: Math.max(0, Number(cust.outstanding_balance || 0) + diff),
+            updated_at: now,
+          })
+          .eq("id", sale.customer_id);
+      }
+    }
+
+    res.json(updatedSale);
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+};
+
 // Delete a bill: reverses stock, Udhaar and payment (public.void_sale), keeps the record as deleted
 exports.deleteSale = async (req, res) => {
   try {

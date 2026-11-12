@@ -102,6 +102,7 @@ export const api = {
   getSales: () => fetchJson(`${API_BASE}/sales`),
   createSale: (data) => send("POST", `${API_BASE}/sales`, data),
   returnSaleItems: (id, data) => send("POST", `${API_BASE}/sales/${id}/returns`, data),
+  replaceSaleItem: (id, data) => send("POST", `${API_BASE}/sales/${id}/replace`, data),
   updateSale: (id, data) => send("PUT", `${API_BASE}/sales/${id}`, data),
   deleteSale: (id) => send("DELETE", `${API_BASE}/sales/${id}`),
   getAnalytics: () => fetchJson(`${API_BASE}/sales/analytics`),
@@ -152,6 +153,17 @@ export const api = {
   addSupplierPayment: (id, data) => send("POST", `${API_BASE}/suppliers/${id}/payments`, data),
   updateSupplierTransaction: (txId, data) => send("PUT", `${API_BASE}/suppliers/transactions/${txId}`, data),
   deleteSupplierTransaction: (txId) => send("DELETE", `${API_BASE}/suppliers/transactions/${txId}`),
+
+  // ── Dealers ───────────────────────────────────────
+  getDealers: () => fetchJson(`${API_BASE}/dealers?withTransactions=1`),
+  createDealer: (data) => send("POST", `${API_BASE}/dealers`, data),
+  updateDealer: (id, data) => send("PUT", `${API_BASE}/dealers/${id}`, data),
+  deleteDealer: (id) => send("DELETE", `${API_BASE}/dealers/${id}`),
+  addDealerSale: (id, data) => send("POST", `${API_BASE}/dealers/${id}/sales`, data),
+  addDealerPayment: (id, data) => send("POST", `${API_BASE}/dealers/${id}/payments`, data),
+  addDealerReplace: (id, data) => send("POST", `${API_BASE}/dealers/${id}/replace`, data),
+  updateDealerTransaction: (txId, data) => send("PUT", `${API_BASE}/dealers/transactions/${txId}`, data),
+  deleteDealerTransaction: (txId) => send("DELETE", `${API_BASE}/dealers/transactions/${txId}`),
 
   // ── Shop Settings ─────────────────────────────────
   getSettings: () => fetchJson(`${API_BASE}/settings`),

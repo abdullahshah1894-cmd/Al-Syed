@@ -11,7 +11,7 @@
 // net for writes made by another server that does not share this store.
 const TTL_SECONDS = Math.max(5, Number(process.env.CACHE_TTL_SECONDS) || 300);
 const PREFIX = "alsyed:";
-const GROUPS = ["products", "sales", "customers", "warranties", "ledger", "suppliers", "issues", "expenses", "settings"];
+const GROUPS = ["products", "sales", "customers", "warranties", "ledger", "suppliers", "dealers", "issues", "expenses", "settings"];
 
 // ── Stores (strings in, strings out) ─────────────────────────────────────────
 class MemoryStore {
@@ -127,6 +127,7 @@ const WRITE_GROUPS = {
   warranties: ["warranties"],
   ledger: ["ledger"],
   suppliers: ["suppliers", "products"],
+  dealers: ["dealers", "products"],
   issues: ["issues"],
   expenses: ["expenses"],
   settings: ["settings"],

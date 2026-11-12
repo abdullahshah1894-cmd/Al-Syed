@@ -36,6 +36,7 @@ const MobileIssues = page(() => import("./pages/MobileIssues"));
 const Expenses = page(() => import("./pages/Expenses"));
 const Sellers = page(() => import("./pages/Sellers"));
 const Suppliers = page(() => import("./pages/Suppliers"));
+const Dealers = page(() => import("./pages/Dealers"));
 
 const PageLoading = () => <div className="p-8 text-sm text-muted">Loading…</div>;
 
@@ -171,6 +172,14 @@ function App() {
                 element={
                   <MainLayout>
                     <Sellers />
+                  </MainLayout>
+                }
+              />
+              <Route
+                path="/dealers"
+                element={
+                  <MainLayout>
+                    <Dealers />
                   </MainLayout>
                 }
               />
