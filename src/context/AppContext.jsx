@@ -996,6 +996,17 @@ const normalizeProduct = (p) => {
     }
   };
 
+  const addDealerPurchase = async (dealerId, data) => {
+    try {
+      const saved = await api.addDealerPurchase(dealerId, data);
+      await refreshDealers();
+      return normalizeDealerTx(saved);
+    } catch (err) {
+      notifyError("Dealer bill entry", err);
+      return null;
+    }
+  };
+
   const addDealerSale = async (dealerId, data) => {
     try {
       const saved = await api.addDealerSale(dealerId, data);
@@ -1017,6 +1028,8 @@ const normalizeProduct = (p) => {
       return null;
     }
   };
+
+  const payDealer = addDealerPayment;
 
   const addDealerReplace = async (dealerId, data) => {
     try {
@@ -1145,8 +1158,10 @@ const normalizeProduct = (p) => {
         addDealer,
         updateDealer,
         deleteDealer,
+        addDealerPurchase,
         addDealerSale,
         addDealerPayment,
+        payDealer,
         addDealerReplace,
         updateDealerTransaction,
         deleteDealerTransaction,

@@ -7,6 +7,7 @@ router.post("/", dealerController.createDealer);
 router.put("/:id", dealerController.updateDealer);
 router.delete("/:id", dealerController.deleteDealer);
 
+router.post("/:id/purchases", dealerController.addPurchase);
 router.post("/:id/sales", dealerController.addSale);
 router.post("/:id/payments", dealerController.addPayment);
 router.post("/:id/replace", dealerController.addReplace);

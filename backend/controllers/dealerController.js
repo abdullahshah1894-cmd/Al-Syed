@@ -106,16 +106,16 @@ exports.deleteDealer = async (req, res) => {
   }
 };
 
-// POST /api/dealers/:id/sales — record sale to dealer
-exports.addSale = async (req, res) => {
+// POST /api/dealers/:id/purchases or /sales — record bill/purchase from dealer
+exports.addPurchase = async (req, res) => {
   try {
     if (!UUID_REGEX.test(req.params.id)) return res.status(400).json({ error: "Invalid dealer id" });
     const amount = Number(req.body.amount || req.body.total);
-    if (!(amount > 0)) return res.status(400).json({ error: "Enter a sale amount greater than 0." });
+    if (!(amount > 0)) return res.status(400).json({ error: "Enter a purchase/bill amount greater than 0." });
 
     const payload = {
       dealer_id: req.params.id,
-      type: "sale",
+      type: "purchase",
       date: req.body.date || new Date().toLocaleDateString("en-CA"),
       invoice_number: req.body.invoiceNumber || req.body.billNumber || null,
       total: amount,
@@ -131,8 +131,9 @@ exports.addSale = async (req, res) => {
     res.status(400).json({ error: err.message });
   }
 };
+exports.addSale = exports.addPurchase;
 
-// POST /api/dealers/:id/payments — receive money from dealer
+// POST /api/dealers/:id/payments — pay to dealer
 exports.addPayment = async (req, res) => {
   try {
     if (!UUID_REGEX.test(req.params.id)) return res.status(400).json({ error: "Invalid dealer id" });

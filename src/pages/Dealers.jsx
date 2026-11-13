@@ -1,4 +1,4 @@
-import { useState, useMemo, useCallback } from "react";
+import { useState, useMemo } from "react";
 import { useApp } from "../context/AppContext";
 import { useAuth } from "../context/AuthContext";
 import { localDate } from "../utils/dates";
@@ -12,17 +12,16 @@ import {
   Eye,
   Phone,
   MapPin,
-  CheckCircle2,
   RotateCcw,
   Printer,
   AlertCircle,
   ArrowLeft,
-  X,
   Smartphone,
   Receipt,
   FileText,
   DollarSign,
-  TrendingUp,
+  Banknote,
+  ShoppingBag,
 } from "lucide-react";
 import {
   Page,
@@ -68,8 +67,9 @@ const Dealers = () => {
     addDealer,
     updateDealer,
     deleteDealer,
-    addDealerSale,
+    addDealerPurchase,
     addDealerPayment,
+    payDealer,
     addDealerReplace,
     deleteDealerTransaction,
     products,
@@ -89,14 +89,25 @@ const Dealers = () => {
   const [dealerFormError, setDealerFormError] = useState("");
   const [isSavingDealer, setIsSavingDealer] = useState(false);
 
-  // Sale Modal state
-  const [saleModalOpen, setSaleModalOpen] = useState(false);
-  const [saleForm, setSaleForm] = useState({ amount: "", invoiceNumber: "", date: today(), notes: "", paid: "" });
-  const [isSavingSale, setIsSavingSale] = useState(false);
+  // Bill / Purchase from Dealer Modal state
+  const [purchaseModalOpen, setPurchaseModalOpen] = useState(false);
+  const [purchaseForm, setPurchaseForm] = useState({
+    amount: "",
+    invoiceNumber: "",
+    date: today(),
+    notes: "",
+    paid: "",
+  });
+  const [isSavingPurchase, setIsSavingPurchase] = useState(false);
 
-  // Payment Modal state
+  // Pay to Dealer Modal state
   const [paymentModalOpen, setPaymentModalOpen] = useState(false);
-  const [paymentForm, setPaymentForm] = useState({ amount: "", reference: "", date: today(), notes: "" });
+  const [paymentForm, setPaymentForm] = useState({
+    amount: "",
+    reference: "",
+    date: today(),
+    notes: "",
+  });
   const [isSavingPayment, setIsSavingPayment] = useState(false);
 
   // Replace with Dealer Modal state
@@ -123,7 +134,7 @@ const Dealers = () => {
     (dealers || []).forEach((d) => {
       map[d.id] = {
         opening: num(d.openingBalance),
-        sold: 0,
+        bought: 0,
         paid: 0,
         replaced: 0,
         balance: num(d.openingBalance),
@@ -133,8 +144,8 @@ const Dealers = () => {
     (dealerTransactions || []).forEach((tx) => {
       const entry = map[tx.dealerId];
       if (!entry) return;
-      if (tx.type === "sale") {
-        entry.sold += num(tx.total);
+      if (tx.type === "purchase" || tx.type === "sale") {
+        entry.bought += num(tx.total);
         entry.paid += num(tx.paid);
       } else if (tx.type === "payment") {
         entry.paid += num(tx.paid);
@@ -145,7 +156,7 @@ const Dealers = () => {
 
     Object.keys(map).forEach((id) => {
       const e = map[id];
-      e.balance = e.opening + e.sold - e.paid - e.replaced;
+      e.balance = e.opening + e.bought - e.paid - e.replaced;
     });
 
     return map;
@@ -154,21 +165,21 @@ const Dealers = () => {
   // Overall stats
   const overallStats = useMemo(() => {
     let totalOpening = 0;
-    let totalSold = 0;
+    let totalBought = 0;
     let totalPaid = 0;
     let totalReplaced = 0;
 
     Object.values(dealerLedgerMap).forEach((st) => {
       totalOpening += st.opening;
-      totalSold += st.sold;
+      totalBought += st.bought;
       totalPaid += st.paid;
       totalReplaced += st.replaced;
     });
 
-    const netBalance = totalOpening + totalSold - totalPaid - totalReplaced;
+    const netBalance = totalOpening + totalBought - totalPaid - totalReplaced;
     return {
       dealersCount: dealers.length,
-      totalSold,
+      totalBought,
       totalPaid,
       totalReplaced,
       netBalance,
@@ -266,37 +277,37 @@ const Dealers = () => {
     }
   };
 
-  // Handle save sale
-  const handleSaveSale = async (e) => {
+  // Handle save bill/purchase from dealer
+  const handleSavePurchase = async (e) => {
     e.preventDefault();
-    const amount = num(saleForm.amount);
+    const amount = num(purchaseForm.amount);
     if (!(amount > 0)) {
-      alert("Please enter a sale amount greater than 0.");
+      alert("Please enter a purchase amount greater than 0.");
       return;
     }
 
-    setIsSavingSale(true);
+    setIsSavingPurchase(true);
     try {
-      await addDealerSale({
-        dealerId: selectedDealerId,
+      const fn = addDealerPurchase || useApp().addDealerSale;
+      await fn(selectedDealerId, {
         amount,
         total: amount,
-        paid: num(saleForm.paid),
-        invoiceNumber: saleForm.invoiceNumber.trim() || undefined,
-        billNumber: saleForm.invoiceNumber.trim() || undefined,
-        date: saleForm.date || today(),
-        notes: saleForm.notes.trim() || undefined,
+        paid: num(purchaseForm.paid),
+        invoiceNumber: purchaseForm.invoiceNumber.trim() || undefined,
+        billNumber: purchaseForm.invoiceNumber.trim() || undefined,
+        date: purchaseForm.date || today(),
+        notes: purchaseForm.notes.trim() || undefined,
       });
-      setSaleModalOpen(false);
-      setSaleForm({ amount: "", invoiceNumber: "", date: today(), notes: "", paid: "" });
+      setPurchaseModalOpen(false);
+      setPurchaseForm({ amount: "", invoiceNumber: "", date: today(), notes: "", paid: "" });
     } catch (err) {
-      alert(err.message || "Failed to record sale.");
+      alert(err.message || "Failed to record dealer purchase.");
     } finally {
-      setIsSavingSale(false);
+      setIsSavingPurchase(false);
     }
   };
 
-  // Handle save payment
+  // Handle save payment to dealer ("Pay to Dealer")
   const handleSavePayment = async (e) => {
     e.preventDefault();
     const amount = num(paymentForm.amount);
@@ -307,8 +318,8 @@ const Dealers = () => {
 
     setIsSavingPayment(true);
     try {
-      await addDealerPayment({
-        dealerId: selectedDealerId,
+      const fn = payDealer || addDealerPayment;
+      await fn(selectedDealerId, {
         amount,
         paid: amount,
         reference: paymentForm.reference.trim() || undefined,
@@ -319,7 +330,7 @@ const Dealers = () => {
       setPaymentModalOpen(false);
       setPaymentForm({ amount: "", reference: "", date: today(), notes: "" });
     } catch (err) {
-      alert(err.message || "Failed to record payment.");
+      alert(err.message || "Failed to record payment to dealer.");
     } finally {
       setIsSavingPayment(false);
     }
@@ -436,7 +447,7 @@ const Dealers = () => {
         {/* Header */}
         <PageHeader
           title="Dealers"
-          description="Manage dealer accounts, sales, collections, and replacement/return slips."
+          description="Manage dealer accounts, purchase bills, payments made to dealers, and returns/replacements."
           actions={
             <Button icon={Plus} onClick={handleOpenCreateDealer}>
               New Dealer
@@ -452,17 +463,17 @@ const Dealers = () => {
             icon={Building2}
           />
           <Stat
-            label="Total Sold to Dealers"
-            value={`${curr} ${fmt(overallStats.totalSold)}`}
+            label="Total Bought from Dealers"
+            value={`${curr} ${fmt(overallStats.totalBought)}`}
             tone="brand"
           />
           <Stat
-            label="Total Received"
+            label="Total Paid to Dealers"
             value={`${curr} ${fmt(overallStats.totalPaid)}`}
             tone="paid"
           />
           <Stat
-            label="Total Replaced"
+            label="Total Replaced / Credited"
             value={`${curr} ${fmt(overallStats.totalReplaced)}`}
             tone="neutral"
           />
@@ -525,21 +536,21 @@ const Dealers = () => {
                   </div>
                 </div>
 
-                {/* Action Buttons */}
+                {/* Primary Dealer Actions */}
                 <div className="flex flex-wrap items-center gap-2">
                   <Button
                     variant="brand"
-                    icon={TrendingUp}
-                    onClick={() => setSaleModalOpen(true)}
+                    icon={ShoppingBag}
+                    onClick={() => setPurchaseModalOpen(true)}
                   >
-                    Record Sale
+                    Add Bill / Purchase
                   </Button>
                   <Button
                     variant="success"
-                    icon={DollarSign}
+                    icon={Banknote}
                     onClick={() => setPaymentModalOpen(true)}
                   >
-                    Receive Payment
+                    Pay to Dealer
                   </Button>
                   <Button
                     variant="secondary"
@@ -560,7 +571,7 @@ const Dealers = () => {
               {(() => {
                 const st = dealerLedgerMap[selectedDealer.id] || {
                   opening: 0,
-                  sold: 0,
+                  bought: 0,
                   paid: 0,
                   replaced: 0,
                   balance: 0,
@@ -574,13 +585,13 @@ const Dealers = () => {
                       </span>
                     </div>
                     <div className="rounded-xl bg-sunken p-3">
-                      <span className="text-muted block">Total Sold</span>
+                      <span className="text-muted block">Total Bought (Bills)</span>
                       <span className="text-sm font-bold text-brand-700 mt-0.5 block tabular-nums">
-                        {curr} {fmt(st.sold)}
+                        {curr} {fmt(st.bought)}
                       </span>
                     </div>
                     <div className="rounded-xl bg-sunken p-3">
-                      <span className="text-muted block">Total Received</span>
+                      <span className="text-muted block">Total Paid to Dealer</span>
                       <span className="text-sm font-bold text-paid-700 mt-0.5 block tabular-nums">
                         {curr} {fmt(st.paid)}
                       </span>
@@ -595,11 +606,17 @@ const Dealers = () => {
                       className={`rounded-xl p-3 col-span-2 sm:col-span-1 ${
                         st.balance > 0
                           ? "bg-red-50 text-red-800 border border-red-200"
+                          : st.balance < 0
+                          ? "bg-amber-50 text-amber-800 border border-amber-200"
                           : "bg-emerald-50 text-emerald-800 border border-emerald-200"
                       }`}
                     >
                       <span className="font-semibold block">
-                        {st.balance > 0 ? "Balance Owed to Us" : "Balance Settled"}
+                        {st.balance > 0
+                          ? "Payable to Dealer"
+                          : st.balance < 0
+                          ? "Advance with Dealer"
+                          : "Account Settled"}
                       </span>
                       <span className="text-base font-bold mt-0.5 block tabular-nums">
                         {curr} {fmt(Math.abs(st.balance))}
@@ -615,7 +632,7 @@ const Dealers = () => {
               <div className="p-4 border-b border-line flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2">
                   <Receipt size={18} className="text-muted" />
-                  <h3 className="font-bold text-base text-ink">Dealer Ledger Transactions</h3>
+                  <h3 className="font-bold text-base text-ink">Dealer Ledger &amp; Payment History</h3>
                 </div>
                 <span className="text-xs text-muted">{selectedDealerTx.length} records</span>
               </div>
@@ -624,7 +641,7 @@ const Dealers = () => {
                 <EmptyState
                   icon={Receipt}
                   title="No transactions yet"
-                  description="Record a sale, receive a payment, or replace products to start this dealer's ledger."
+                  description="Add a purchase bill, record a payment to this dealer, or replace items to start this ledger."
                 />
               ) : (
                 <TableWrap>
@@ -632,20 +649,20 @@ const Dealers = () => {
                     <tr>
                       <Th>Date</Th>
                       <Th>Type</Th>
-                      <Th>Ref / Bill #</Th>
-                      <Th>Description / Items</Th>
-                      <Th className="text-right">Debit (Sold)</Th>
-                      <Th className="text-right">Credit (Received/Replaced)</Th>
+                      <Th>Bill / Ref #</Th>
+                      <Th>Description / Details</Th>
+                      <Th className="text-right">Bill Amount (Payable +)</Th>
+                      <Th className="text-right">Paid / Credited (Payable -)</Th>
                       <Th className="text-right">Action</Th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-line text-sm">
                     {selectedDealerTx.map((tx) => {
-                      const isSale = tx.type === "sale";
+                      const isPurchase = tx.type === "purchase" || tx.type === "sale";
                       const isPayment = tx.type === "payment";
                       const isReplace = tx.type === "replace";
-                      const debit = isSale ? num(tx.total) : 0;
-                      const credit = isPayment ? num(tx.paid) : isReplace ? num(tx.total) : num(tx.paid);
+                      const billAmount = isPurchase ? num(tx.total) : 0;
+                      const paidOrCredited = isPayment ? num(tx.paid) : isReplace ? num(tx.total) : num(tx.paid);
 
                       return (
                         <tr key={tx.id} className="hover:bg-sunken/40">
@@ -653,8 +670,8 @@ const Dealers = () => {
                             {fmtDate(tx.date || tx.createdAt)}
                           </Td>
                           <Td>
-                            {isSale && <Badge tone="brand">Sale</Badge>}
-                            {isPayment && <Badge tone="paid">Payment</Badge>}
+                            {isPurchase && <Badge tone="brand">Bill / Purchase</Badge>}
+                            {isPayment && <Badge tone="paid">Paid to Dealer</Badge>}
                             {isReplace && <Badge tone="saffron">Replace / Return</Badge>}
                           </Td>
                           <Td className="font-mono text-xs font-semibold text-brand-700">
@@ -669,14 +686,14 @@ const Dealers = () => {
                                 </span>
                               </span>
                             ) : (
-                              <span>{tx.notes || (isSale ? "Goods sold to dealer" : "Payment received")}</span>
+                              <span>{tx.notes || (isPurchase ? "Goods bought from dealer" : "Payment made to dealer")}</span>
                             )}
                           </Td>
                           <Td className="text-right font-semibold tabular-nums text-ink">
-                            {debit > 0 ? `${curr} ${fmt(debit)}` : "—"}
+                            {billAmount > 0 ? `${curr} ${fmt(billAmount)}` : "—"}
                           </Td>
                           <Td className="text-right font-semibold tabular-nums text-paid-700">
-                            {credit > 0 ? `${curr} ${fmt(credit)}` : "—"}
+                            {paidOrCredited > 0 ? `${curr} ${fmt(paidOrCredited)}` : "—"}
                           </Td>
                           <Td className="text-right whitespace-nowrap">
                             <div className="flex items-center justify-end gap-1">
@@ -740,7 +757,7 @@ const Dealers = () => {
                   title="No dealers found"
                   description={
                     dealers.length === 0
-                      ? "Create your first dealer account to manage dealer sales, payments, and replacements."
+                      ? "Create your first dealer account to manage dealer bills, payments, and replacements."
                       : "No dealers matched your search. Try a different query."
                   }
                   action={
@@ -757,7 +774,7 @@ const Dealers = () => {
                 {filteredDealers.map((d) => {
                   const st = dealerLedgerMap[d.id] || {
                     opening: 0,
-                    sold: 0,
+                    bought: 0,
                     paid: 0,
                     replaced: 0,
                     balance: 0,
@@ -779,10 +796,10 @@ const Dealers = () => {
                             </div>
                           </div>
                           <Badge
-                            tone={st.balance > 0 ? "danger" : "paid"}
+                            tone={st.balance > 0 ? "danger" : st.balance < 0 ? "saffron" : "paid"}
                             className="shrink-0 text-xs font-semibold"
                           >
-                            {st.balance > 0 ? "Owed" : "Clear"}
+                            {st.balance > 0 ? "Payable" : st.balance < 0 ? "Advance" : "Clear"}
                           </Badge>
                         </div>
 
@@ -797,11 +814,11 @@ const Dealers = () => {
                       {/* Financial overview */}
                       <div className="pt-3 border-t border-line grid grid-cols-3 gap-2 text-xs">
                         <div>
-                          <span className="text-muted block text-[11px]">Sold</span>
-                          <span className="font-bold text-ink tabular-nums">{curr} {fmt(st.sold)}</span>
+                          <span className="text-muted block text-[11px]">Bought</span>
+                          <span className="font-bold text-ink tabular-nums">{curr} {fmt(st.bought)}</span>
                         </div>
                         <div>
-                          <span className="text-muted block text-[11px]">Received</span>
+                          <span className="text-muted block text-[11px]">Paid</span>
                           <span className="font-bold text-paid-700 tabular-nums">{curr} {fmt(st.paid)}</span>
                         </div>
                         <div>
@@ -811,10 +828,10 @@ const Dealers = () => {
                       </div>
 
                       <div className="flex items-center justify-between pt-2 border-t border-line text-xs">
-                        <span className="text-muted">Current Balance:</span>
+                        <span className="text-muted">Balance Payable:</span>
                         <span
                           className={`font-display font-bold tabular-nums text-sm ${
-                            st.balance > 0 ? "text-red-600" : "text-emerald-700"
+                            st.balance > 0 ? "text-red-600" : st.balance < 0 ? "text-amber-600" : "text-emerald-700"
                           }`}
                         >
                           {curr} {fmt(Math.abs(st.balance))}
@@ -914,7 +931,7 @@ const Dealers = () => {
               id="dealer-opening"
               type="number"
               min="0"
-              placeholder="0"
+              placeholder="0 (amount we owe dealer at start)"
               value={dealerForm.openingBalance}
               onChange={(e) => setDealerForm({ ...dealerForm, openingBalance: e.target.value })}
             />
@@ -932,102 +949,110 @@ const Dealers = () => {
         </form>
       </Modal>
 
-      {/* ── MODAL: RECORD SALE TO DEALER ──────────────────────────── */}
+      {/* ── MODAL: ADD BILL / PURCHASE FROM DEALER ──────────────────── */}
       <Modal
-        open={saleModalOpen}
-        onClose={() => setSaleModalOpen(false)}
-        title={`Record Sale to ${selectedDealer?.name || "Dealer"}`}
+        open={purchaseModalOpen}
+        onClose={() => setPurchaseModalOpen(false)}
+        title={`Add Bill / Purchase from ${selectedDealer?.name || "Dealer"}`}
         footer={
           <>
-            <Button variant="secondary" onClick={() => setSaleModalOpen(false)}>
+            <Button variant="secondary" onClick={() => setPurchaseModalOpen(false)}>
               Cancel
             </Button>
-            <Button onClick={handleSaveSale} disabled={isSavingSale}>
-              {isSavingSale ? "Recording…" : "Save Sale"}
+            <Button onClick={handleSavePurchase} disabled={isSavingPurchase}>
+              {isSavingPurchase ? "Saving…" : "Save Purchase Bill"}
             </Button>
           </>
         }
       >
-        <form onSubmit={handleSaveSale} className="space-y-4">
-          <Field label="Amount Sold (Rs.) *" htmlFor="sale-amount">
+        <form onSubmit={handleSavePurchase} className="space-y-4">
+          <p className="text-xs text-muted">
+            Enter the amount of products bought today from this dealer for this bill.
+          </p>
+
+          <Field label="Amount Bought (Rs.) *" htmlFor="purchase-amount">
             <Input
-              id="sale-amount"
+              id="purchase-amount"
               type="number"
               min="1"
-              placeholder="e.g. 50000"
-              value={saleForm.amount}
-              onChange={(e) => setSaleForm({ ...saleForm, amount: e.target.value })}
+              placeholder="e.g. 75000"
+              value={purchaseForm.amount}
+              onChange={(e) => setPurchaseForm({ ...purchaseForm, amount: e.target.value })}
               required
               className="text-lg font-bold"
             />
           </Field>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <Field label="Bill / Invoice Number Reference" htmlFor="sale-invoice">
+            <Field label="Bill / Invoice Number Reference" htmlFor="purchase-invoice">
               <Input
-                id="sale-invoice"
-                placeholder="e.g. INV-1002"
-                value={saleForm.invoiceNumber}
-                onChange={(e) => setSaleForm({ ...saleForm, invoiceNumber: e.target.value })}
+                id="purchase-invoice"
+                placeholder="e.g. BILL-1029 or INV-504"
+                value={purchaseForm.invoiceNumber}
+                onChange={(e) => setPurchaseForm({ ...purchaseForm, invoiceNumber: e.target.value })}
               />
             </Field>
 
-            <Field label="Sale Date" htmlFor="sale-date">
+            <Field label="Bill Date" htmlFor="purchase-date">
               <Input
-                id="sale-date"
+                id="purchase-date"
                 type="date"
-                value={saleForm.date}
-                onChange={(e) => setSaleForm({ ...saleForm, date: e.target.value })}
+                value={purchaseForm.date}
+                onChange={(e) => setPurchaseForm({ ...purchaseForm, date: e.target.value })}
               />
             </Field>
           </div>
 
-          <Field label="Amount Paid Now (Optional)" htmlFor="sale-paid">
+          <Field label="Amount Paid Now on this Bill (Optional)" htmlFor="purchase-paid">
             <Input
-              id="sale-paid"
+              id="purchase-paid"
               type="number"
               min="0"
-              placeholder="0 (if fully on credit/balance)"
-              value={saleForm.paid}
-              onChange={(e) => setSaleForm({ ...saleForm, paid: e.target.value })}
+              placeholder="0 (if paying later)"
+              value={purchaseForm.paid}
+              onChange={(e) => setPurchaseForm({ ...purchaseForm, paid: e.target.value })}
             />
           </Field>
 
-          <Field label="Notes / Item Details (Optional)" htmlFor="sale-notes">
+          <Field label="Description / Items Purchased (Optional)" htmlFor="purchase-notes">
             <Textarea
-              id="sale-notes"
+              id="purchase-notes"
               rows={2}
-              placeholder="Describe products sold or invoice details..."
-              value={saleForm.notes}
-              onChange={(e) => setSaleForm({ ...saleForm, notes: e.target.value })}
+              placeholder="e.g. 5x Redmi 13C, 3x Vivo Y17s"
+              value={purchaseForm.notes}
+              onChange={(e) => setPurchaseForm({ ...purchaseForm, notes: e.target.value })}
             />
           </Field>
         </form>
       </Modal>
 
-      {/* ── MODAL: RECEIVE PAYMENT FROM DEALER ────────────────────── */}
+      {/* ── MODAL: PAY TO DEALER ───────────────────────────────────── */}
       <Modal
         open={paymentModalOpen}
         onClose={() => setPaymentModalOpen(false)}
-        title={`Receive Payment from ${selectedDealer?.name || "Dealer"}`}
+        title={`Pay to Dealer: ${selectedDealer?.name || ""}`}
         footer={
           <>
             <Button variant="secondary" onClick={() => setPaymentModalOpen(false)}>
               Cancel
             </Button>
             <Button onClick={handleSavePayment} disabled={isSavingPayment}>
-              {isSavingPayment ? "Saving…" : "Confirm Payment"}
+              {isSavingPayment ? "Recording Payment…" : "Confirm Payment to Dealer"}
             </Button>
           </>
         }
       >
         <form onSubmit={handleSavePayment} className="space-y-4">
-          <Field label="Amount Received (Rs.) *" htmlFor="payment-amount">
+          <p className="text-xs text-muted">
+            Record a payment made to this dealer. The paid amount will be deducted from your payable balance on that date.
+          </p>
+
+          <Field label="Amount Paid to Dealer (Rs.) *" htmlFor="pay-amount">
             <Input
-              id="payment-amount"
+              id="pay-amount"
               type="number"
               min="1"
-              placeholder="e.g. 25000"
+              placeholder="e.g. 50000"
               value={paymentForm.amount}
               onChange={(e) => setPaymentForm({ ...paymentForm, amount: e.target.value })}
               required
@@ -1036,30 +1061,30 @@ const Dealers = () => {
           </Field>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <Field label="Receipt / Reference Number" htmlFor="payment-ref">
+            <Field label="Payment Date" htmlFor="pay-date">
               <Input
-                id="payment-ref"
-                placeholder="e.g. REC-501 or Bank Slip #"
-                value={paymentForm.reference}
-                onChange={(e) => setPaymentForm({ ...paymentForm, reference: e.target.value })}
-              />
-            </Field>
-
-            <Field label="Payment Date" htmlFor="payment-date">
-              <Input
-                id="payment-date"
+                id="pay-date"
                 type="date"
                 value={paymentForm.date}
                 onChange={(e) => setPaymentForm({ ...paymentForm, date: e.target.value })}
               />
             </Field>
+
+            <Field label="Payment Method / Reference #" htmlFor="pay-ref">
+              <Input
+                id="pay-ref"
+                placeholder="e.g. Cash, Bank Transfer, Slip #"
+                value={paymentForm.reference}
+                onChange={(e) => setPaymentForm({ ...paymentForm, reference: e.target.value })}
+              />
+            </Field>
           </div>
 
-          <Field label="Notes (Optional)" htmlFor="payment-notes">
+          <Field label="Notes (Optional)" htmlFor="pay-notes">
             <Textarea
-              id="payment-notes"
+              id="pay-notes"
               rows={2}
-              placeholder="Cash / Bank Transfer / Easypaisa..."
+              placeholder="e.g. Paid via Meezan Bank, transfer receipt sent on WhatsApp..."
               value={paymentForm.notes}
               onChange={(e) => setPaymentForm({ ...paymentForm, notes: e.target.value })}
             />
@@ -1071,7 +1096,7 @@ const Dealers = () => {
       <Modal
         open={replaceModalOpen}
         onClose={() => setReplaceModalOpen(false)}
-        title={`Replace Products with Dealer: ${selectedDealer?.name || ""}`}
+        title={`Replace / Return to Dealer: ${selectedDealer?.name || ""}`}
         footer={
           <>
             <Button variant="secondary" onClick={() => setReplaceModalOpen(false)}>
@@ -1090,7 +1115,7 @@ const Dealers = () => {
         <div className="space-y-4">
           <p className="text-xs text-muted">
             Scan or enter IMEI numbers of the products you are returning or replacing with this dealer.
-            These items will be deducted from your stock, and their original purchase cost will be credited to the dealer.
+            These items will be deducted from your stock, and their original purchase cost will be credited to reduce what you owe the dealer.
           </p>
 
           {replaceError && (
@@ -1144,7 +1169,7 @@ const Dealers = () => {
                     <div className="min-w-0">
                       <div className="font-semibold text-ink truncate">{item.productName}</div>
                       <div className="text-muted font-mono text-[11px]">
-                        IMEI: {item.imei} · Cost: {curr} {fmt(item.costPrice)}
+                        IMEI: {item.imei} · Original Cost: {curr} {fmt(item.costPrice)}
                       </div>
                     </div>
                     <IconButton
