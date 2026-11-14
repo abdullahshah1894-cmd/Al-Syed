@@ -59,7 +59,7 @@ export const shareImageToWhatsApp = async ({ element, phone, text = "", fileName
   // 1. Native share sheet with the file (mobile, and some desktop browsers)
   if (navigator.canShare && navigator.canShare({ files: [file] })) {
     try {
-      await navigator.share({ files: [file], text });
+      await navigator.share({ files: [file] });
       return { method: "shared", message: "Invoice image shared." };
     } catch (err) {
       if (err && err.name === "AbortError") return { method: "cancelled", message: "Sharing cancelled." };
@@ -81,8 +81,8 @@ export const shareImageToWhatsApp = async ({ element, phone, text = "", fileName
 
   const wa = formatWAPhone(phone);
   const url = wa
-    ? `https://wa.me/${wa}?text=${encodeURIComponent(text)}`
-    : `https://web.whatsapp.com/send?text=${encodeURIComponent(text)}`;
+    ? `https://wa.me/${wa}`
+    : `https://web.whatsapp.com`;
   window.open(url, "_blank", "noopener");
 
   return copied

@@ -50,7 +50,7 @@ const ShareImageDialog = ({ target, onClose }) => {
 
   const shareSheet = async () => {
     try {
-      await navigator.share({ files: [png.file], text });
+      await navigator.share({ files: [png.file] });
       setStatus("Shared.");
     } catch (err) {
       if (err && err.name === "AbortError") return;
@@ -84,8 +84,8 @@ const ShareImageDialog = ({ target, onClose }) => {
     const copied = await copyImage();
     if (!copied) download();
     const url = waPhone
-      ? `https://wa.me/${waPhone}?text=${encodeURIComponent(text)}`
-      : `https://web.whatsapp.com/send?text=${encodeURIComponent(text)}`;
+      ? `https://wa.me/${waPhone}`
+      : `https://web.whatsapp.com`;
     window.open(url, "_blank", "noopener");
     setStatus(
       copied
