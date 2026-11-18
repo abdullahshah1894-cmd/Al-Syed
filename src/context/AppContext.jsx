@@ -342,18 +342,36 @@ const normalizeProduct = (p) => {
     let cancelled = false;
     const fetchAllData = async () => {
       try {
-        const [dbProducts, dbSales, dbCustomers, dbWarranties, dbIssues, dbExpenses, dbSettings, dbSuppliers, dbDealers] = await Promise.all([
-          api.getProducts(),
-          api.getSales(),
-          api.getCustomers(),
-          api.getWarranties(),
-          api.getMobileIssues ? api.getMobileIssues() : Promise.resolve([]),
-          api.getExpenses ? api.getExpenses() : Promise.resolve([]),
-          api.getSettings(),
-          // Suppliers are owner-only on the server; a cashier would only get "not allowed"
-          isAdmin ? api.getSuppliers() : Promise.resolve(null),
-          api.getDealers ? api.getDealers() : Promise.resolve(null),
-        ]);
+        let dbProducts, dbSales, dbCustomers, dbWarranties, dbIssues, dbExpenses, dbSettings, dbSuppliers, dbDealers;
+
+        // High-speed single-trip bootstrap
+        const bootstrap = await api.getBootstrap();
+        if (cancelled) return;
+
+        if (bootstrap && Array.isArray(bootstrap.products)) {
+          dbProducts = bootstrap.products;
+          dbSales = bootstrap.sales;
+          dbCustomers = bootstrap.customers;
+          dbWarranties = bootstrap.warranties;
+          dbIssues = bootstrap.issues;
+          dbExpenses = bootstrap.expenses;
+          dbSettings = bootstrap.settings;
+          dbSuppliers = bootstrap.suppliers;
+          dbDealers = bootstrap.dealers;
+        } else {
+          // Fallback to individual requests if needed
+          [dbProducts, dbSales, dbCustomers, dbWarranties, dbIssues, dbExpenses, dbSettings, dbSuppliers, dbDealers] = await Promise.all([
+            api.getProducts(),
+            api.getSales(),
+            api.getCustomers(),
+            api.getWarranties(),
+            api.getMobileIssues ? api.getMobileIssues() : Promise.resolve([]),
+            api.getExpenses ? api.getExpenses() : Promise.resolve([]),
+            api.getSettings(),
+            isAdmin ? api.getSuppliers() : Promise.resolve(null),
+            api.getDealers ? api.getDealers() : Promise.resolve(null),
+          ]);
+        }
         if (cancelled) return;
 
         if (dbSuppliers && Array.isArray(dbSuppliers.suppliers)) {
@@ -960,8 +978,10 @@ const normalizeProduct = (p) => {
         notes: data.notes || null,
         opening_balance: Number(data.openingBalance || 0),
       });
-      await refreshDealers();
-      return normalizeDealer(saved);
+      const normalized = normalizeDealer(saved);
+      setDealers((prev) => [...prev, normalized]);
+      refreshInBackground(refreshDealers);
+      return normalized;
     } catch (err) {
       notifyError(`Dealer "${data.name}"`, err);
       return null;
@@ -970,14 +990,18 @@ const normalizeProduct = (p) => {
 
   const updateDealer = async (id, data) => {
     try {
-      await api.updateDealer(id, {
+      const saved = await api.updateDealer(id, {
         name: data.name,
         location: data.location,
         phone: data.phone || null,
         notes: data.notes || null,
         opening_balance: Number(data.openingBalance || 0),
       });
-      await refreshDealers();
+      if (saved) {
+        const normalized = normalizeDealer(saved);
+        setDealers((prev) => prev.map((d) => (d.id === id ? normalized : d)));
+      }
+      refreshInBackground(refreshDealers);
       return true;
     } catch (err) {
       notifyError("Dealer update", err);
@@ -988,7 +1012,8 @@ const normalizeProduct = (p) => {
   const deleteDealer = async (id) => {
     try {
       await api.deleteDealer(id);
-      await refreshDealers();
+      setDealers((prev) => prev.filter((d) => d.id !== id));
+      refreshInBackground(refreshDealers);
       return true;
     } catch (err) {
       notifyError("Dealer delete", err);
@@ -999,8 +1024,10 @@ const normalizeProduct = (p) => {
   const addDealerPurchase = async (dealerId, data) => {
     try {
       const saved = await api.addDealerPurchase(dealerId, data);
-      await refreshDealers();
-      return normalizeDealerTx(saved);
+      const normalized = normalizeDealerTx(saved);
+      setDealerTransactions((prev) => [normalized, ...prev.filter((t) => t.id !== normalized.id)]);
+      refreshInBackground(refreshDealers);
+      return normalized;
     } catch (err) {
       notifyError("Dealer bill entry", err);
       return null;
@@ -1010,8 +1037,10 @@ const normalizeProduct = (p) => {
   const addDealerSale = async (dealerId, data) => {
     try {
       const saved = await api.addDealerSale(dealerId, data);
-      await refreshDealers();
-      return normalizeDealerTx(saved);
+      const normalized = normalizeDealerTx(saved);
+      setDealerTransactions((prev) => [normalized, ...prev.filter((t) => t.id !== normalized.id)]);
+      refreshInBackground(refreshDealers);
+      return normalized;
     } catch (err) {
       notifyError("Dealer sale entry", err);
       return null;
@@ -1021,8 +1050,10 @@ const normalizeProduct = (p) => {
   const addDealerPayment = async (dealerId, data) => {
     try {
       const saved = await api.addDealerPayment(dealerId, data);
-      await refreshDealers();
-      return normalizeDealerTx(saved);
+      const normalized = normalizeDealerTx(saved);
+      setDealerTransactions((prev) => [normalized, ...prev.filter((t) => t.id !== normalized.id)]);
+      refreshInBackground(refreshDealers);
+      return normalized;
     } catch (err) {
       notifyError("Dealer payment entry", err);
       return null;
@@ -1034,9 +1065,10 @@ const normalizeProduct = (p) => {
   const addDealerReplace = async (dealerId, data) => {
     try {
       const saved = await api.addDealerReplace(dealerId, data);
-      await refreshDealers();
-      refreshInBackground(refreshProducts);
-      return normalizeDealerTx(saved);
+      const normalized = normalizeDealerTx(saved);
+      setDealerTransactions((prev) => [normalized, ...prev.filter((t) => t.id !== normalized.id)]);
+      refreshInBackground(refreshDealers, refreshProducts);
+      return normalized;
     } catch (err) {
       notifyError("Dealer replacement entry", err);
       return null;
@@ -1045,8 +1077,12 @@ const normalizeProduct = (p) => {
 
   const updateDealerTransaction = async (txId, data) => {
     try {
-      await api.updateDealerTransaction(txId, data);
-      await refreshDealers();
+      const saved = await api.updateDealerTransaction(txId, data);
+      if (saved) {
+        const normalized = normalizeDealerTx(saved);
+        setDealerTransactions((prev) => prev.map((t) => (t.id === txId ? normalized : t)));
+      }
+      refreshInBackground(refreshDealers);
       return true;
     } catch (err) {
       notifyError("Dealer transaction update", err);
@@ -1057,7 +1093,8 @@ const normalizeProduct = (p) => {
   const deleteDealerTransaction = async (txId) => {
     try {
       await api.deleteDealerTransaction(txId);
-      await refreshDealers();
+      setDealerTransactions((prev) => prev.filter((t) => t.id !== txId));
+      refreshInBackground(refreshDealers);
       return true;
     } catch (err) {
       notifyError("Dealer transaction delete", err);

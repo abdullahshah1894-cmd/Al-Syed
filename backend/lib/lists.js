@@ -89,9 +89,46 @@ const todaysLedger = () => {
 const warmUp = () =>
   Promise.allSettled([products(), sales(), customers(), warranties(), settings(), expenses(), issues(), suppliers(), dealers(), todaysLedger()]);
 
+// Unified fast bootstrap for single-trip frontend loading
+const bootstrap = async (isAdmin = false) => {
+  const [
+    prods,
+    sls,
+    custs,
+    warrs,
+    exps,
+    iss,
+    sets,
+    sups,
+    dlrs,
+  ] = await Promise.all([
+    products(),
+    sales(),
+    customers(),
+    warranties(),
+    expenses(),
+    issues(),
+    settings(),
+    isAdmin ? suppliers() : Promise.resolve(null),
+    dealers(),
+  ]);
+
+  return {
+    products: prods || [],
+    sales: sls || [],
+    customers: custs || [],
+    warranties: warrs || [],
+    expenses: exps || [],
+    issues: iss || [],
+    settings: sets || {},
+    suppliers: sups || null,
+    dealers: dlrs || { dealers: [], transactions: [] },
+  };
+};
+
 // Reload these right after a write changes them (other ledger date ranges load when asked for)
 Object.entries({ products, sales, customers, warranties, settings, expenses, issues, suppliers, dealers, ledger: todaysLedger }).forEach(
   ([group, load]) => registerWarmer(group, load)
 );
 
-module.exports = { products, sales, customers, warranties, expenses, issues, settings, suppliers, dealers, ledger, warmUp };
+module.exports = { products, sales, customers, warranties, expenses, issues, settings, suppliers, dealers, ledger, warmUp, bootstrap };

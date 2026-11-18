@@ -15,15 +15,24 @@ const cors = require("cors");
 const compression = require("compression");
 const { connectCache, closeCache, invalidateOnWrite } = require("./lib/cache");
 const lists = require("./lib/lists");
+const { hideProductCost, hideSaleCost } = require("./lib/fetchAll");
 const { checkDatabase } = require("./lib/dbStatus");
 const { PROJECT_REF } = require("./config/project");
 
 const app = express();
 
-// Middleware
-app.use(compression()); // the product and sales lists shrink to about a tenth on the wire
+// High-performance gzip/deflate compression
+app.use(compression({ level: 6, threshold: 512 }));
 app.use(cors({ exposedHeaders: ["X-New-Token"] }));
 app.use(express.json({ limit: "20mb" }));
+
+// Fast HTTP caching headers for API reads
+app.use("/api", (req, res, next) => {
+  if (req.method === "GET") {
+    res.set("Cache-Control", "private, no-cache, must-revalidate");
+  }
+  next();
+});
 
 app.use((req, res, next) => {
   const oldSend = res.send;
@@ -78,6 +87,21 @@ ADMIN_ONLY.forEach(([method, route]) => app[method](route, requireAdmin));
 
 // Lists are served from the cache; every allowed write marks the lists it changes as stale
 app.use("/api", invalidateOnWrite);
+
+// High-Speed Single-Trip Bootstrap: loads all primary lists in 1 request from cache
+app.get("/api/bootstrap", async (req, res) => {
+  try {
+    const admin = req.user?.role === "admin";
+    const data = await lists.bootstrap(admin);
+    res.json({
+      ...data,
+      products: (data.products || []).map((p) => hideProductCost(req, p)),
+      sales: (data.sales || []).map((s) => hideSaleCost(req, s)),
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
 
 // API Routes — Supabase-backed
 app.use("/api/products", require("./routes/productRoutes"));

@@ -90,6 +90,9 @@ const send = (method, url, data) =>
   request(url, { method, ...(data !== undefined && { body: JSON.stringify(data) }) });
 
 export const api = {
+  // ── Unified Fast Bootstrap ────────────────────────
+  getBootstrap: () => fetchJson(`${API_BASE}/bootstrap`),
+
   // ── Products ──────────────────────────────────────
   getProducts: () => fetchJson(`${API_BASE}/products`),
   searchImei: (imei) => fetchJson(`${API_BASE}/products/search/${imei}`),
