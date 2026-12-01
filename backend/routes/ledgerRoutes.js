@@ -4,6 +4,7 @@ const ledgerController = require("../controllers/ledgerController");
 
 router.get("/", ledgerController.getLedgerEntries);
 router.post("/", ledgerController.addLedgerEntry);
+router.post("/batch", ledgerController.saveLedgerBatch);
 router.post("/opening", ledgerController.setOpeningBalance);
 router.put("/:id", ledgerController.updateLedgerEntry);
 router.delete("/:id", ledgerController.deleteLedgerEntry);

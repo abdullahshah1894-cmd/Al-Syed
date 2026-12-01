@@ -15,31 +15,11 @@ const pickFields = (body) => {
   return payload;
 };
 
-// Balance calculation: opening_balance + total_sold - total_paid - total_replaced
-const withBalances = (dealers, txs) =>
-  dealers.map((d) => {
-    const mine = txs.filter((t) => t.dealer_id === d.id);
-    const sold = mine.filter((t) => t.type === "sale").reduce((a, t) => a + Number(t.total || 0), 0);
-    const paid = mine.filter((t) => t.type === "payment").reduce((a, t) => a + Number(t.paid || 0), 0);
-    const replaced = mine.filter((t) => t.type === "replace").reduce((a, t) => a + Number(t.total || 0), 0);
-    return {
-      ...d,
-      total_sold: sold,
-      total_paid: paid,
-      total_replaced: replaced,
-      balance: Number(d.opening_balance || 0) + sold - paid - replaced,
-      last_activity: mine.reduce((acc, t) => (t.date > acc ? t.date : acc), ""),
-    };
-  });
-
 // GET /api/dealers
 exports.getDealers = async (req, res) => {
   try {
-    const { dealers, transactions: txs } = await lists.dealers();
-    const ids = new Set((dealers || []).map((x) => x.id));
-    const liveTxs = (txs || []).filter((t) => ids.has(t.dealer_id));
-    const list = withBalances(dealers || [], liveTxs);
-    res.json(req.query.withTransactions ? { dealers: list, transactions: liveTxs } : list);
+    const data = await lists.dealers();
+    res.json(req.query.withTransactions ? data : data.dealers);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

@@ -300,7 +300,7 @@ const normalizeProduct = (p) => {
     return promise;
   };
 
-  const requestSeq = useRef({ products: 0, customers: 0, warranties: 0, suppliers: 0 });
+  const requestSeq = useRef({ products: 0, customers: 0, warranties: 0, suppliers: 0, dealers: 0 });
   const latestOnly = async (key, load, apply) => {
     const seq = ++requestSeq.current[key];
     const data = await load();
@@ -341,6 +341,7 @@ const normalizeProduct = (p) => {
     if (!token) return;
     let cancelled = false;
     const fetchAllData = async () => {
+      const productSeq = requestSeq.current.products;
       try {
         let dbProducts, dbSales, dbCustomers, dbWarranties, dbIssues, dbExpenses, dbSettings, dbSuppliers, dbDealers;
 
@@ -348,7 +349,7 @@ const normalizeProduct = (p) => {
         const bootstrap = await api.getBootstrap();
         if (cancelled) return;
 
-        if (bootstrap && Array.isArray(bootstrap.products)) {
+        if (bootstrap && Object.hasOwn(bootstrap, "products")) {
           dbProducts = bootstrap.products;
           dbSales = bootstrap.sales;
           dbCustomers = bootstrap.customers;
@@ -391,7 +392,7 @@ const normalizeProduct = (p) => {
         else if (main.every((list) => list.length === 0)) setDataProblem("empty");
         else setDataProblem(null);
 
-        if (Array.isArray(dbProducts)) {
+        if (Array.isArray(dbProducts) && productSeq === requestSeq.current.products) {
           setProducts(dbProducts.map(normalizeProduct));
         }
         if (Array.isArray(dbSales)) {
@@ -467,6 +468,7 @@ const normalizeProduct = (p) => {
     const payload = { ...productData, barcode: String(productData.barcode || "").trim() };
     try {
       const saved = await api.createProduct(payload);
+      ++requestSeq.current.products;
       const normalized = normalizeProduct(saved);
       setProducts((prev) => [normalized, ...prev]);
       return normalized;
@@ -480,6 +482,7 @@ const normalizeProduct = (p) => {
   const updateProduct = async (id, updatedFields) => {
     try {
       const saved = await api.updateProduct(id, updatedFields);
+      ++requestSeq.current.products;
       setProducts((prev) =>
         prev.map((p) => (p.id === id ? (saved && saved.id ? normalizeProduct(saved) : { ...p, ...updatedFields }) : p))
       );
@@ -494,6 +497,7 @@ const normalizeProduct = (p) => {
   const deleteProduct = async (id) => {
     try {
       await api.deleteProduct(id);
+      ++requestSeq.current.products;
       setProducts((prev) => prev.filter((p) => p.id !== id));
       return true;
     } catch (err) {
@@ -634,6 +638,7 @@ const normalizeProduct = (p) => {
   const addStock = async (productId, { imeis = [], quantity = 0 } = {}) => {
     try {
       const saved = await api.addStock(productId, { imeis, quantity });
+      ++requestSeq.current.products;
       const normalized = normalizeProduct(saved);
       setProducts((prev) => prev.map((p) => (p.id === productId ? normalized : p)));
       return normalized;
@@ -959,11 +964,12 @@ const normalizeProduct = (p) => {
   // ── Dealers ────────────────────────────────────────────────────────────────
   const refreshDealers = async () => {
     try {
-      const data = await api.getDealers();
-      if (data && Array.isArray(data.dealers)) {
-        setDealers(data.dealers.map(normalizeDealer));
-        setDealerTransactions((data.transactions || []).map(normalizeDealerTx));
-      }
+      await latestOnly("dealers", api.getDealers, (data) => {
+        if (data && Array.isArray(data.dealers)) {
+          setDealers(data.dealers.map(normalizeDealer));
+          setDealerTransactions((data.transactions || []).map(normalizeDealerTx));
+        }
+      });
     } catch (err) {
       console.warn("[AppContext] Refresh dealers failed:", err.message);
     }

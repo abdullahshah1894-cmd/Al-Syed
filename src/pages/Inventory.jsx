@@ -43,6 +43,13 @@ const Inventory = () => {
   // The list follows the search box a moment later, so the box itself never lags
   const deferredSearch = useDeferredValue(searchTerm);
   const [selectedCategory, setSelectedCategory] = useState("All");
+  const [page, setPage] = useState(1);
+  const [lastFilter, setLastFilter] = useState("");
+  const filterKey = `${deferredSearch}|${selectedCategory}`;
+  if (filterKey !== lastFilter) {
+    setLastFilter(filterKey);
+    setPage(1);
+  }
 
   const [showAddModal, setShowAddModal] = useState(false);
   const [editProduct, setEditProduct] = useState(null);
@@ -73,6 +80,14 @@ const Inventory = () => {
       (p) => !p.isDeleted && (selectedCategory === "All" || p.category === selectedCategory) && matchesProduct(p, q)
     );
   }, [products, deferredSearch, selectedCategory]);
+
+  const pageSize = 50;
+  const pageCount = Math.max(1, Math.ceil(filteredProducts.length / pageSize));
+  const currentPage = Math.min(page, pageCount);
+  const visibleProducts = useMemo(
+    () => filteredProducts.slice((currentPage - 1) * pageSize, currentPage * pageSize),
+    [filteredProducts, currentPage]
+  );
 
   const curr = shopSettings.currencySymbol;
 
@@ -139,13 +154,20 @@ const Inventory = () => {
           />
         ) : (
           <ProductList
-            products={filteredProducts}
+            products={visibleProducts}
             isAdmin={isAdmin}
             curr={curr}
             onAddStock={setStockProduct}
             onEdit={setEditProduct}
             onDelete={handleDelete}
           />
+        )}
+        {pageCount > 1 && (
+          <div className="flex items-center justify-between gap-3 border-t border-line px-5 py-3">
+            <Button variant="secondary" disabled={currentPage === 1} onClick={() => setPage(currentPage - 1)}>Previous</Button>
+            <span className="text-xs text-muted" aria-live="polite">Page {currentPage} of {pageCount}</span>
+            <Button variant="secondary" disabled={currentPage === pageCount} onClick={() => setPage(currentPage + 1)}>Next</Button>
+          </div>
         )}
       </Card>
 

@@ -3,7 +3,10 @@
 // Same origin by default (Vite proxies /api in dev, Express serves the app in production);
 // set VITE_API_URL to point at a backend on another machine.
 
+import { createReadPool } from "./readPool";
+
 const API_BASE = `${import.meta.env.VITE_API_URL || ""}/api`;
+const reads = createReadPool();
 
 export const TOKEN_KEY = "pos_token";
 export const USER_KEY = "pos_user";
@@ -11,6 +14,7 @@ export const USER_KEY = "pos_user";
 // The token is kept in memory too, so login still works when browser storage is blocked
 let memoryToken = null;
 export const setSessionToken = (token) => {
+  reads.clear();
   memoryToken = token || null;
 };
 
@@ -69,7 +73,7 @@ const request = async (url, options = {}) => {
 
 // Reads: return null on failure so pages can still render. A dropped connection or a server
 // hiccup (5xx) is tried again twice, so one bad moment does not leave a list empty.
-const fetchJson = async (url, options = {}) => {
+const fetchWithRetry = async (url, options = {}) => {
   for (let attempt = 0; ; attempt++) {
     try {
       return await request(url, options);
@@ -85,9 +89,16 @@ const fetchJson = async (url, options = {}) => {
   }
 };
 
+const fetchJson = (url, options = {}) =>
+  reads.run(JSON.stringify([readToken(), url, options]), () => fetchWithRetry(url, options));
+
 // Writes: throw on failure so nothing is shown as saved unless the database has it
-const send = (method, url, data) =>
-  request(url, { method, ...(data !== undefined && { body: JSON.stringify(data) }) });
+const send = (method, url, data) => {
+  // A post-save refresh must never join a read that started before the write.
+  reads.clear();
+  return request(url, { method, ...(data !== undefined && { body: JSON.stringify(data) }) })
+    .finally(() => reads.clear());
+};
 
 export const api = {
   // ── Unified Fast Bootstrap ────────────────────────
@@ -113,6 +124,7 @@ export const api = {
   // ── Ledger ────────────────────────────────────────
   getLedger: (from, to) => request(`${API_BASE}/ledger?from=${from}&to=${to}`),
   addLedgerEntry: (data) => send("POST", `${API_BASE}/ledger`, data),
+  saveLedgerBatch: (entries) => send("POST", `${API_BASE}/ledger/batch`, { entries }),
   updateLedgerEntry: (id, data) => send("PUT", `${API_BASE}/ledger/${id}`, data),
   deleteLedgerEntry: (id) => send("DELETE", `${API_BASE}/ledger/${id}`),
   setOpeningBalance: (date, amount) => send("POST", `${API_BASE}/ledger/opening`, { date, amount }),

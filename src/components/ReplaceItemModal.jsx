@@ -1,5 +1,5 @@
 import { useState, useMemo } from "react";
-import { RotateCcw, AlertCircle, ArrowRight, Search, Check, Smartphone, Package } from "lucide-react";
+import { RotateCcw, AlertCircle, Search, Package } from "lucide-react";
 import { useApp } from "../context/AppContext";
 import { Modal, Button, Field, Input, Select, Badge, inputClass } from "./ui";
 import { itemImeis } from "../utils/sales";

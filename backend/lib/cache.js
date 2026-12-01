@@ -3,7 +3,7 @@
 // 1. L1 Memory Cache: Zero-latency in-memory JS object cache (sub-millisecond reads, no JSON.parse overhead).
 // 2. L2 Redis Cache: Distributed persistence when REDIS_URL is configured (survives restarts, shared across servers).
 // 3. Stale-While-Revalidate (SWR): Returns cached rows immediately (0-2ms) and revalidates in the background,
-//    eliminating latency spikes when database queries take 500-1500ms to Korea.
+//    while explicit writes always require the new generation of rows.
 const TTL_SECONDS = Math.max(5, Number(process.env.CACHE_TTL_SECONDS) || 300);
 const PREFIX = "alsyed:";
 const GROUPS = [
@@ -75,6 +75,7 @@ class RedisStore {
 // ── Generation Tracking (Versions) ─────────────────────────────────────────
 const l1Store = new L1MemoryCache();
 const generations = new Map(); // group -> version number
+const invalidating = new Map();
 let storeName = "memory";
 let redisClient = null;
 let redisStore = null;
@@ -98,8 +99,12 @@ const safely = async (fn, fallback) => {
 
 // Get current generation version for a group
 const getGroupVersion = async (group) => {
+  await invalidating.get(group);
   if (redisStore) {
+    const beforeRead = generations.get(group) || 0;
     const v = await safely(() => redisStore.get(genKey(group)), null);
+    // A write may finish while Redis is answering this read.
+    if (invalidating.has(group) || (generations.get(group) || 0) !== beforeRead) return getGroupVersion(group);
     if (v !== null) {
       generations.set(group, Number(v));
       return Number(v);
@@ -109,19 +114,49 @@ const getGroupVersion = async (group) => {
 };
 
 // Invalidate one or more groups
-const invalidate = async (groups) => {
-  for (const g of groups) {
-    const next = (generations.get(g) || 0) + 1;
+const invalidate = (groups, productChange) => {
+  const updates = groups.map((g) => {
+    const previousVersion = generations.get(g) || 0;
+    const next = previousVersion + 1;
     generations.set(g, next);
-    if (redisStore) {
-      safely(() => redisStore.incr(genKey(g)));
+    // A product save returns the authoritative row. In single-server memory mode,
+    // update a fresh catalogue directly instead of downloading it all again.
+    // Redis mode reloads to include writes from other servers as well.
+    if (g === "products" && productChange && !redisStore) {
+      const key = `${PREFIX}products:all`;
+      const hit = l1Store.get(key);
+      if (hit?.version === previousVersion && hit.exp > Date.now() && Array.isArray(hit.val)) {
+        const { id, row } = productChange;
+        let found = false;
+        const rows = hit.val.flatMap((product) => {
+          if (product.id !== id) return [product];
+          found = true;
+          return row ? [row] : [];
+        });
+        if (row && !found) rows.unshift(row);
+        l1Store.set(key, rows, next, Math.max(0.001, (hit.exp - Date.now()) / 1000));
+      }
     }
-  }
+    if (redisStore) {
+      const previous = invalidating.get(g);
+      const update = Promise.resolve(previous)
+        .then(() => safely(() => redisStore.incr(genKey(g)), null))
+        .then((version) => {
+          if (version !== null) generations.set(g, Math.max(generations.get(g) || 0, Number(version)));
+        })
+        .finally(() => {
+          if (invalidating.get(g) === update) invalidating.delete(g);
+        });
+      invalidating.set(g, update);
+      return update;
+    }
+    return undefined;
+  });
+  return Promise.all(updates);
 };
 
 // ── Single-flight and background revalidation tracking ───────────────────────
 const inFlight = new Map(); // fullKey -> Promise
-const backgroundRefreshing = new Set(); // fullKey
 
 // Core cached loader with Stale-While-Revalidate (SWR)
 const cached = async (group, key, loader) => {
@@ -129,63 +164,43 @@ const cached = async (group, key, loader) => {
   const fullKey = `${PREFIX}${group}:${key}`;
   const l1Entry = l1Store.get(fullKey);
 
-  // 1. Check L1 Memory hit
-  if (l1Entry && l1Entry.val !== undefined) {
-    const isFresh = l1Entry.version === currentVer && (!l1Entry.exp || l1Entry.exp > Date.now());
-
-    // If fresh, return immediately with zero latency
-    if (isFresh) {
-      return l1Entry.val;
-    }
-
-    // Stale-While-Revalidate: Return stale cached data instantly (< 1ms!) and refresh in background
-    if (!backgroundRefreshing.has(fullKey)) {
-      backgroundRefreshing.add(fullKey);
-      Promise.resolve()
-        .then(() => loader())
-        .then(async (freshVal) => {
-          l1Store.set(fullKey, freshVal, currentVer, TTL_SECONDS);
-          if (redisStore) {
-            await safely(() => redisStore.set(`${fullKey}:${currentVer}`, freshVal, TTL_SECONDS));
+  // Share one load per generation, including Redis reads and background refreshes.
+  // An invalidation must never join an older load or return pre-save rows.
+  const flightKey = `${fullKey}:${currentVer}`;
+  const load = () => {
+    if (inFlight.has(flightKey)) return inFlight.get(flightKey);
+    const promise = (async () => {
+      if (redisStore) {
+        const redisVal = await safely(() => redisStore.get(`${fullKey}:${currentVer}`), null);
+        if (redisVal) {
+          try {
+            const parsed = JSON.parse(redisVal);
+            if ((generations.get(group) || 0) === currentVer) l1Store.set(fullKey, parsed, currentVer, TTL_SECONDS);
+            return parsed;
+          } catch {
+            // Invalid JSON: continue to the database loader.
           }
-        })
-        .catch((err) => warn(`Background revalidate of ${group} failed: ${err.message}`))
-        .finally(() => backgroundRefreshing.delete(fullKey));
-    }
+        }
+      }
+      const data = await loader();
+      if ((generations.get(group) || 0) === currentVer) l1Store.set(fullKey, data, currentVer, TTL_SECONDS);
+      if (redisStore) {
+        await safely(() => redisStore.set(`${fullKey}:${currentVer}`, data, TTL_SECONDS));
+      }
+      return data;
+    })().finally(() => inFlight.delete(flightKey));
+    inFlight.set(flightKey, promise);
+    return promise;
+  };
 
+  if (l1Entry && l1Entry.version === currentVer) {
+    // Only age-expired rows may be served while refreshing. Written data is awaited.
+    if (l1Entry.exp && l1Entry.exp <= Date.now()) {
+      load().catch((err) => warn(`Background revalidate of ${group} failed: ${err.message}`));
+    }
     return l1Entry.val;
   }
-
-  // 2. Check L2 Redis hit if connected
-  if (redisStore) {
-    const redisVal = await safely(() => redisStore.get(`${fullKey}:${currentVer}`), null);
-    if (redisVal) {
-      try {
-        const parsed = JSON.parse(redisVal);
-        l1Store.set(fullKey, parsed, currentVer, TTL_SECONDS);
-        return parsed;
-      } catch {
-        // invalid json, continue to loader
-      }
-    }
-  }
-
-  // 3. Cold Cache Miss: Single-flight loader execution
-  if (inFlight.has(fullKey)) {
-    return inFlight.get(fullKey);
-  }
-
-  const loadPromise = (async () => {
-    const data = await loader();
-    l1Store.set(fullKey, data, currentVer, TTL_SECONDS);
-    if (redisStore) {
-      await safely(() => redisStore.set(`${fullKey}:${currentVer}`, data, TTL_SECONDS));
-    }
-    return data;
-  })().finally(() => inFlight.delete(fullKey));
-
-  inFlight.set(fullKey, loadPromise);
-  return loadPromise;
+  return load();
 };
 
 // ── Cache Warming ────────────────────────────────────────────────────────────
@@ -228,14 +243,20 @@ const groupsForPath = (path) => {
 };
 
 // Express middleware: invalidate affected cache groups on write and trigger warm-up
-const invalidateOnWrite = async (req, res, next) => {
+const invalidateOnWrite = (req, res, next) => {
   if (["GET", "HEAD", "OPTIONS"].includes(req.method)) return next();
   const groups = groupsForPath(req.originalUrl.split("?")[0]);
   if (groups.length === 0) return next();
-  await invalidate(groups);
-  res.on("finish", () => {
-    invalidate(groups).then(() => warmSoon(groups, 20));
-  });
+  const end = res.end;
+  res.end = function (...args) {
+    // Invalidate locally before the response reaches the browser. Failed validation
+    // does not evict good data; server errors may have partially changed rows.
+    if (res.statusCode < 400 || res.statusCode >= 500) {
+      invalidate(groups, res.locals?.productChange).then(() => warmSoon(groups, 20));
+    }
+    res.end = end;
+    return end.apply(this, args);
+  };
   next();
 };
 
@@ -267,10 +288,17 @@ const connectCache = async () => {
       invalidate(GROUPS);
     });
 
-    await Promise.race([
-      redisClient.connect(),
-      new Promise((_, reject) => setTimeout(() => reject(new Error("Connection timed out after 4s")), 4000)),
-    ]);
+    let connectTimer;
+    try {
+      await Promise.race([
+        redisClient.connect(),
+        new Promise((_, reject) => {
+          connectTimer = setTimeout(() => reject(new Error("Connection timed out after 4s")), 4000);
+        }),
+      ]);
+    } finally {
+      clearTimeout(connectTimer);
+    }
 
     redisStore = new RedisStore(redisClient);
     storeName = "redis+memory";
@@ -287,6 +315,9 @@ const connectCache = async () => {
 };
 
 const closeCache = async () => {
+  clearTimeout(warmTimer);
+  warmTimer = null;
+  pendingWarm.clear();
   if (redisClient) {
     await redisClient.destroy();
     redisClient = null;

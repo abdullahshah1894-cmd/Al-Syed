@@ -1,4 +1,4 @@
-import React from "react";
+import { useState } from "react";
 
 /**
  * ══════════════════════════════════════════════════════════════════
@@ -17,6 +17,7 @@ export const ThermalReceipt = ({
   className = "",
   isPortal = false,
 }) => {
+  const [mountedAt] = useState(() => Date.now());
   if (!data) return null;
 
   const currency = shopSettings?.currencySymbol || "Rs.";
@@ -37,7 +38,7 @@ export const ThermalReceipt = ({
     data.receiptNumber ||
     "INV-20260930-001";
 
-  const rawDate = data.createdAt || data.date || Date.now();
+  const rawDate = data.createdAt || data.date || mountedAt;
   const dateStr = new Date(rawDate).toLocaleDateString("en-GB", {
     day: "2-digit",
     month: "2-digit",

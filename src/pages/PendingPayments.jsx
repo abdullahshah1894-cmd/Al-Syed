@@ -5,11 +5,16 @@ import { useAuth } from "../context/AuthContext";
 import { useShareImage } from "../components/useShareImage";
 import { printElement } from "../services/printReceipt";
 import { isSettlement, itemImeis, saleBelongsTo, udhaarAdded as saleUdhaar, udhaarCollected } from "../utils/sales";
+import Pagination from "../components/Pagination";
+import { usePagination } from "../components/usePagination";
+import { indexCustomerSales } from "../utils/customerSales";
 import {
   Clock,
   CheckCircle2,
   Banknote,
   User,
+  UserPlus,
+  Plus,
   Search,
   X,
   Printer,
@@ -346,6 +351,8 @@ const PendingPayments = () => {
   const [historySearch, setHistorySearch] = useState("");
   const [historySort, setHistorySort] = useState("newest"); // "newest" | "oldest"
 
+  const customerSales = useMemo(() => indexCustomerSales(everyCustomer, sales), [everyCustomer, sales]);
+
   // One seller per customer, so per-seller totals never count a customer twice:
   // the customer's assigned seller, otherwise the seller of their latest sale or receipt
   const customerSellerMap = useMemo(() => {
@@ -354,9 +361,9 @@ const PendingPayments = () => {
       let owner = (c.sellerName || "").trim().toLowerCase();
       if (!owner) {
         let latest = null;
-        sales.forEach((s) => {
+        (customerSales.get(c.id) || []).forEach((s) => {
           const seller = (s.sellerName || s.cashierName || "").trim();
-          if (!seller || !saleBelongsTo(s, c)) return;
+          if (!seller) return;
           if (!latest || new Date(s.createdAt) > new Date(latest.createdAt)) latest = { createdAt: s.createdAt, seller };
         });
         owner = latest ? latest.seller.toLowerCase() : "";
@@ -364,7 +371,7 @@ const PendingPayments = () => {
       map.set(c.id, owner);
     });
     return map;
-  }, [customers, sales]);
+  }, [customers, customerSales]);
 
   // Check if a customer record is associated with a specific seller (exact name match only)
   const isCustomerOfSeller = useCallback(
@@ -398,14 +405,13 @@ const PendingPayments = () => {
       if ((c.sellerName || "").toLowerCase().includes(q)) return true;
 
       // Matching invoice number, item name, or note
-      return sales.some((s) => {
-        if (!saleBelongsTo(s, c)) return false;
+      return (customerSales.get(c.id) || []).some((s) => {
         if ((s.billNumber || "").toLowerCase().includes(q)) return true;
         if ((s.notes || "").toLowerCase().includes(q)) return true;
         return (s.items || []).some((it) => itemSearchText(it).includes(q));
       });
     },
-    [sales]
+    [customerSales]
   );
 
   // Filtered customer list
@@ -428,6 +434,8 @@ const PendingPayments = () => {
       }),
     [customers, activeQuery, selectedSeller, viewFilter, isCustomerOfSeller, matchesSearch]
   );
+
+  const customerPage = usePagination(filteredCustomers, JSON.stringify([activeQuery, selectedSeller, viewFilter]), 48);
 
   // Dynamic Statistics based on current seller selection
   const stats = useMemo(() => {
@@ -454,127 +462,130 @@ const PendingPayments = () => {
   }, [customers, headerSales, selectedSeller, isCustomerOfSeller]);
 
   // Retrieve and calculate complete chronological ledger for a given customer
-  const getCustomerTransactions = (cust) => {
-    if (!cust) return [];
-
-    const custSales = sales.filter((s) => saleBelongsTo(s, cust));
-    const timeOf = (d) => {
-      const t = new Date(d).getTime();
-      return isNaN(t) ? 0 : t;
-    };
-
-    // Ledger events in time order: every bill / payment receipt when it was made, and every
-    // return when it happened (a return lowers the balance on its own day, not on the bill's day)
-    const events = [];
-    custSales.forEach((record) => {
-      const at = timeOf(record.createdAt);
-      events.push({ record, at });
-      if (isSettlement(record)) return;
-      (record.returns || []).forEach((ret, idx) => {
-        events.push({ record, ret, idx, at: Math.max(at, timeOf(ret.at || ret.date)) });
-      });
-    });
-    // Stable sort: a bill stays before its own returns when the times are equal
-    events.sort((a, b) => a.at - b.at);
-
-    // Same rules as the server: a sale adds its due amount, money paid above the bill goes against
-    // the old balance, a settlement lowers it (never below 0), a return lowers it by what it took off
-    // the customer's account (accountReduced); the rest of the refund was cash back
-    let runningBalance = 0;
-    return events.map(({ record, ret, idx }) => {
-      if (ret) {
-        const dueReduced = Number(ret.dueReduced || 0);
-        const accountReduced = returnAccountPart(ret);
-        runningBalance = Math.max(0, runningBalance - accountReduced);
-        const when = ret.at || ret.date || record.createdAt;
-        return {
-          id: `${record.id}-return-${ret.id || idx}`,
-          saleId: record.id,
-          isReturnEntry: true,
-          isPayment: false,
-          isCredit: false,
-          isCash: false,
-          isReturned: false,
-          billNumber: record.billNumber,
-          createdAt: when,
-          items: ret.items || [],
-          notes: ret.note || "",
-          paymentMethod: "Return",
-          sellerName: ret.by || "",
-          returns: [],
-          returnAmount: Number(ret.amount || 0),
-          dueReduced,
-          accountReduced,
-          cashBack: Number(ret.cashBack || 0),
-          grandTotal: 0,
-          paidAmount: 0,
-          paymentReceived: 0,
-          udhaarAdded: 0,
-          oldBalancePaid: 0,
-          returnedTotal: 0,
-          runningBalance,
-          dateInfo: formatDateWithDay(when),
-        };
-      }
-
-      const isPayment = isSettlement(record);
-      // Returns lowered the bill's due amount on the server (by dueReduced); add that back, so the
-      // bill shows the Udhaar it added when it was made (the return rows then take off their part)
-      const returnedDue = (record.returns || []).reduce((sum, r) => sum + Number(r.dueReduced || 0), 0);
-      const udhaarAdded = isPayment ? 0 : saleUdhaar(record) + returnedDue;
-      const isCredit = !isPayment && udhaarAdded > 0;
-      const isCash = !isPayment && !isCredit;
-
-      // grandTotal / paidAmount are the bill as it is now (after returns)
-      const isReturned = !isPayment && record.paymentStatus === "returned";
-      const returnedTotal = (record.returns || []).reduce((sum, r) => sum + Number(r.amount || 0), 0);
-      // The bill as it was made: returns lowered the total, and cash back lowered what counts as paid
-      const returnedCash = (record.returns || []).reduce((sum, r) => sum + Number(r.cashBack || 0), 0);
-
-      const grandTotal = Number(record.grandTotal || 0);
-      const paidAmount = Number(record.paidAmount || 0);
-
-      let paymentReceived;
-      let oldBalancePaid = 0;
-
-      if (isPayment) {
-        paymentReceived = paidAmount;
-        runningBalance = Math.max(0, runningBalance - paymentReceived);
-      } else {
-        oldBalancePaid = Math.max(0, paidAmount - grandTotal);
-        // Paid at the time of sale, before any cash back. On an Udhaar bill that is the bill as made minus
-        // the Udhaar it added (the stored paid amount can be clipped at 0 by a cash back); a cash sale was
-        // paid in full, a sale paid above its total also paid that extra
-        paymentReceived = isCredit
-          ? Math.max(0, grandTotal + returnedTotal - udhaarAdded)
-          : oldBalancePaid > 0
-          ? paidAmount + returnedCash
-          : grandTotal + returnedTotal;
-        runningBalance = Math.max(0, runningBalance + udhaarAdded - oldBalancePaid);
-      }
-
-      const dateInfo = formatDateWithDay(record.createdAt);
-
-      return {
-        ...record,
-        grandTotal,
-        paidAmount,
-        isPayment,
-        isCredit,
-        isCash,
-        isReturned,
-        returnedTotal,
-        originalTotal: grandTotal + returnedTotal,
-        // The part of the bill paid at the sale (money above the bill is in oldBalancePaid)
-        paidAtSale: isPayment ? 0 : isCredit ? paymentReceived : grandTotal + returnedTotal,
-        paymentReceived,
-        udhaarAdded,
-        oldBalancePaid,
-        runningBalance,
-        dateInfo,
+  const customerTransactions = useMemo(() => {
+    const calculated = new Map();
+    for (const [customerId, custSales] of customerSales) {
+      const timeOf = (d) => {
+        const t = new Date(d).getTime();
+        return isNaN(t) ? 0 : t;
       };
-    });
-  };
+
+      // Ledger events in time order: every bill / payment receipt when it was made, and every
+      // return when it happened (a return lowers the balance on its own day, not on the bill's day)
+      const events = [];
+      custSales.forEach((record) => {
+        const at = timeOf(record.createdAt);
+        events.push({ record, at });
+        if (isSettlement(record)) return;
+        (record.returns || []).forEach((ret, idx) => {
+          events.push({ record, ret, idx, at: Math.max(at, timeOf(ret.at || ret.date)) });
+        });
+      });
+      // Stable sort: a bill stays before its own returns when the times are equal
+      events.sort((a, b) => a.at - b.at);
+
+      // Same rules as the server: a sale adds its due amount, money paid above the bill goes against
+      // the old balance, a settlement lowers it (never below 0), a return lowers it by what it took off
+      // the customer's account (accountReduced); the rest of the refund was cash back
+      let runningBalance = 0;
+      const transactions = events.map(({ record, ret, idx }) => {
+        if (ret) {
+          const dueReduced = Number(ret.dueReduced || 0);
+          const accountReduced = returnAccountPart(ret);
+          runningBalance = Math.max(0, runningBalance - accountReduced);
+          const when = ret.at || ret.date || record.createdAt;
+          return {
+            id: `${record.id}-return-${ret.id || idx}`,
+            saleId: record.id,
+            isReturnEntry: true,
+            isPayment: false,
+            isCredit: false,
+            isCash: false,
+            isReturned: false,
+            billNumber: record.billNumber,
+            createdAt: when,
+            items: ret.items || [],
+            notes: ret.note || "",
+            paymentMethod: "Return",
+            sellerName: ret.by || "",
+            returns: [],
+            returnAmount: Number(ret.amount || 0),
+            dueReduced,
+            accountReduced,
+            cashBack: Number(ret.cashBack || 0),
+            grandTotal: 0,
+            paidAmount: 0,
+            paymentReceived: 0,
+            udhaarAdded: 0,
+            oldBalancePaid: 0,
+            returnedTotal: 0,
+            runningBalance,
+            dateInfo: formatDateWithDay(when),
+          };
+        }
+
+        const isPayment = isSettlement(record);
+        // Returns lowered the bill's due amount on the server (by dueReduced); add that back, so the
+        // bill shows the Udhaar it added when it was made (the return rows then take off their part)
+        const returnedDue = (record.returns || []).reduce((sum, r) => sum + Number(r.dueReduced || 0), 0);
+        const udhaarAdded = isPayment ? 0 : saleUdhaar(record) + returnedDue;
+        const isCredit = !isPayment && udhaarAdded > 0;
+        const isCash = !isPayment && !isCredit;
+
+        // grandTotal / paidAmount are the bill as it is now (after returns)
+        const isReturned = !isPayment && record.paymentStatus === "returned";
+        const returnedTotal = (record.returns || []).reduce((sum, r) => sum + Number(r.amount || 0), 0);
+        // The bill as it was made: returns lowered the total, and cash back lowered what counts as paid
+        const returnedCash = (record.returns || []).reduce((sum, r) => sum + Number(r.cashBack || 0), 0);
+
+        const grandTotal = Number(record.grandTotal || 0);
+        const paidAmount = Number(record.paidAmount || 0);
+
+        let paymentReceived;
+        let oldBalancePaid = 0;
+
+        if (isPayment) {
+          paymentReceived = paidAmount;
+          runningBalance = Math.max(0, runningBalance - paymentReceived);
+        } else {
+          oldBalancePaid = Math.max(0, paidAmount - grandTotal);
+          // Paid at the time of sale, before any cash back. On an Udhaar bill that is the bill as made minus
+          // the Udhaar it added (the stored paid amount can be clipped at 0 by a cash back); a cash sale was
+          // paid in full, a sale paid above its total also paid that extra
+          paymentReceived = isCredit
+            ? Math.max(0, grandTotal + returnedTotal - udhaarAdded)
+            : oldBalancePaid > 0
+            ? paidAmount + returnedCash
+            : grandTotal + returnedTotal;
+          runningBalance = Math.max(0, runningBalance + udhaarAdded - oldBalancePaid);
+        }
+
+        const dateInfo = formatDateWithDay(record.createdAt);
+
+        return {
+          ...record,
+          grandTotal,
+          paidAmount,
+          isPayment,
+          isCredit,
+          isCash,
+          isReturned,
+          returnedTotal,
+          originalTotal: grandTotal + returnedTotal,
+          // The part of the bill paid at the sale (money above the bill is in oldBalancePaid)
+          paidAtSale: isPayment ? 0 : isCredit ? paymentReceived : grandTotal + returnedTotal,
+          paymentReceived,
+          udhaarAdded,
+          oldBalancePaid,
+          runningBalance,
+          dateInfo,
+        };
+      });
+      calculated.set(customerId, transactions);
+    }
+    return calculated;
+  }, [customerSales]);
+  const getCustomerTransactions = (cust) => cust ? customerTransactions.get(cust.id) || [] : [];
 
   // Where the ledger ends vs. the balance saved on the account (the saved balance is what counts)
   const ledgerGap = (cust, txs) => {
@@ -1119,7 +1130,7 @@ const PendingPayments = () => {
       {/* Customer accounts */}
       {filteredCustomers.length > 0 && (
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-          {filteredCustomers.map((cust) => {
+          {customerPage.items.map((cust) => {
             // Pre-fetch last transaction info for preview
             const custTx = getCustomerTransactions(cust);
             const lastTx = custTx.length > 0 ? custTx[custTx.length - 1] : null;
@@ -1261,6 +1272,8 @@ const PendingPayments = () => {
           })}
         </div>
       )}
+
+      <Pagination {...customerPage} />
 
       {filteredCustomers.length === 0 && (
         <Card padded={false}>

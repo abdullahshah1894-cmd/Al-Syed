@@ -283,21 +283,22 @@ const Ledger = () => {
     setSaveState("saving");
     let failed = false;
 
-    for (const e of current) {
-      const json = JSON.stringify(e);
-      if (synced.get(e.id) === json) continue;
+    const changed = current.map((entry) => ({ entry, json: JSON.stringify(entry) }))
+      .filter(({ entry, json }) => synced.get(entry.id) !== json);
+    for (let offset = 0; offset < changed.length; offset += 500) {
+      const batch = changed.slice(offset, offset + 500);
       try {
-        // Upsert by id: also restores a row another till deleted, instead of failing forever
-        await api.addLedgerEntry(toDbEntry(e));
-        synced.set(e.id, json);
+        await api.saveLedgerBatch(batch.map(({ entry }) => toDbEntry(entry)));
+        batch.forEach(({ entry, json }) => synced.set(entry.id, json));
       } catch (err) {
         failed = true;
         console.error("[Ledger] Save failed:", err.message);
+        break;
       }
     }
 
     // Only rows that were saved before can be deleted, so a failed load never wipes the database
-    if (syncedRef.current === synced) {
+    if (!failed && syncedRef.current === synced) {
       for (const id of [...synced.keys()]) {
         if (currentIds.has(id)) continue;
         try {

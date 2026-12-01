@@ -1,4 +1,5 @@
 import { AlertTriangle } from "lucide-react";
+import { useState } from "react";
 import { Badge } from "../ui";
 import { cx } from "./shared";
 
@@ -35,14 +36,16 @@ export const StockBadge = ({ stock, isLowStock }) =>
   );
 
 // Phones in the shop for one product. Each IMEI stays on one line; a dual-SIM pair wraps between SIM 1 and SIM 2.
-export const ImeiList = ({ units }) => (
+export const ImeiList = ({ units }) => {
+  const [visibleCount, setVisibleCount] = useState(20);
+  return (
   <div className="mt-2 space-y-1">
     <div className="text-xs text-muted">
       {units.length} phone{units.length === 1 ? "" : "s"} in the shop
     </div>
     {units.length > 0 && (
       <ul className="max-h-28 overflow-y-auto space-y-1 pr-1 custom-scrollbar">
-        {units.map((iObj, idx) => (
+        {units.slice(0, visibleCount).map((iObj, idx) => (
           <li
             key={`${iObj.imei || iObj.imei1 || ""}-${idx}`}
             className="flex items-start justify-between gap-2 rounded-lg bg-sunken px-2 py-1"
@@ -56,5 +59,11 @@ export const ImeiList = ({ units }) => (
         ))}
       </ul>
     )}
+    {units.length > visibleCount && (
+      <button type="button" className="text-xs font-semibold text-brand-600" onClick={() => setVisibleCount((count) => count + 20)}>
+        Show more IMEIs ({units.length - visibleCount} remaining)
+      </button>
+    )}
   </div>
-);
+  );
+};

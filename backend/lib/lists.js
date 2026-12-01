@@ -3,6 +3,7 @@
 const supabase = require("../config/supabase");
 const { fetchAll } = require("./fetchAll");
 const { cached, registerWarmer } = require("./cache");
+const { withSupplierBalances, withDealerBalances } = require("./balances");
 
 const products = () =>
   cached("products", "all", () =>
@@ -46,7 +47,7 @@ const suppliers = () =>
       fetchAll(() => supabase.from("suppliers").select("*").eq("is_deleted", false).order("name", { ascending: true })),
       fetchAll(() => supabase.from("supplier_transactions").select("*").eq("is_deleted", false).order("date", { ascending: false })),
     ]);
-    return { suppliers: list || [], transactions: txs || [] };
+    return withSupplierBalances(list || [], txs || []);
   });
 
 // Dealers and their (live) transactions
@@ -57,7 +58,7 @@ const dealers = () =>
         fetchAll(() => supabase.from("dealers").select("*").eq("is_deleted", false).order("name", { ascending: true })),
         fetchAll(() => supabase.from("dealer_transactions").select("*").eq("is_deleted", false).order("date", { ascending: false })),
       ]);
-      return { dealers: list || [], transactions: txs || [] };
+      return withDealerBalances(list || [], txs || []);
     } catch {
       return { dealers: [], transactions: [] };
     }
@@ -101,7 +102,7 @@ const bootstrap = async (isAdmin = false) => {
     sets,
     sups,
     dlrs,
-  ] = await Promise.all([
+  ] = (await Promise.allSettled([
     products(),
     sales(),
     customers(),
@@ -111,12 +112,12 @@ const bootstrap = async (isAdmin = false) => {
     settings(),
     isAdmin ? suppliers() : Promise.resolve(null),
     dealers(),
-  ]);
+  ])).map((result) => result.status === "fulfilled" ? result.value : null);
 
   return {
-    products: prods || [],
-    sales: sls || [],
-    customers: custs || [],
+    products: prods,
+    sales: sls,
+    customers: custs,
     warranties: warrs || [],
     expenses: exps || [],
     issues: iss || [],

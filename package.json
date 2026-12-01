@@ -6,7 +6,9 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "lint": "eslint .",
+    "lint": "eslint src backend tests vite.config.js eslint.config.js",
+    "test:ui": "npm run build && node tests/ui-server.js",
+    "test": "node --test tests/*.test.js && npm test --prefix backend",
     "preview": "vite preview",
     "start": "cd backend && node server.js"
   },

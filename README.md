@@ -152,6 +152,27 @@ Database changes are applied once to the shared Supabase database, so every lapt
 
 ## 🔐 Security & Configuration
 
+### Performance checks
+
+Inventory shows 50 products per page and initially renders 20 IMEIs per product; search still covers the full inventory.
+POS and customer accounts show 48 results per page; bills show 50. Searches still cover all records, and statements
+and printable receipts retain their complete history.
+
+Successful writes invalidate affected lists once. In memory-cache mode, confirmed product saves update the cached
+catalogue directly; Redis mode reloads it to include other servers' writes. Concurrent reads share a pending request,
+and older reloads cannot replace a newer cache generation. Ledger autosave sends up to 500 changed rows in one
+atomic database statement instead of waiting for a separate request for each row. Failed batches remain unsaved
+and are retried. Supplier/dealer balances and customer-sales relationships are indexed once per data change.
+
+Run `npm test` for the frontend utility, balance, batch-save and cache concurrency regression tests (including
+simulated Redis), `npm run lint` for project code checks, and `npm run build` for the production build. Benchmark
+timings measure local work only; actual save latency also includes the round trip to Supabase.
+
+For manual browser checks with disposable data, run `npm run test:ui` and open `http://127.0.0.1:5181`. This serves
+120 synthetic products, bills and customers and supports stock updates, product edits and ledger batch saves.
+It never connects to the shop database. Stop it with Ctrl+C. Restart the real backend and refresh the browser
+after updating; these performance changes require no new database migration.
+
 Sensitive keys, database credentials, and `.env` files are strictly excluded from version control via `.gitignore`. Always refer to `.env.example` to set up your local development environment.
 
 ---

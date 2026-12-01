@@ -51,7 +51,12 @@ exports.createProduct = async (req, res) => {
     // Refuse IMEIs repeated in the form or already in stock in another product
     const keys = imeis.flatMap((i) => [...new Set([i.imei, i.imei1, i.imei2].filter(Boolean))]);
     if (keys.length > 0) {
-      const repeated = keys.filter((k, idx) => keys.indexOf(k) !== idx);
+      const seen = new Set();
+      const repeated = keys.filter((key) => {
+        if (seen.has(key)) return true;
+        seen.add(key);
+        return false;
+      });
       // Ask the database about just these IMEIs (instead of downloading every product)
       const { data: found, error: findError } = await supabase.rpc("find_in_stock_imeis", { p_keys: keys });
       if (findError) throw new Error(findError.message);
@@ -94,6 +99,7 @@ exports.createProduct = async (req, res) => {
 
     const { data, error } = await supabase.from("products").insert([payload]).select().single();
     if (error) throw new Error(error.message);
+    res.locals.productChange = { id: data.id, row: data };
     res.status(201).json(data);
   } catch (err) {
     res.status(400).json({ error: err.message });
@@ -143,6 +149,7 @@ exports.updateProduct = async (req, res) => {
       .single();
 
     if (error) throw new Error(error.message);
+    res.locals.productChange = { id: data.id, row: data };
     res.json(data);
   } catch (err) {
     res.status(400).json({ error: err.message });
@@ -161,6 +168,7 @@ exports.addStock = async (req, res) => {
 
     const { data, error } = await supabase.rpc("add_stock", { p_product: id, p_imeis: imeis, p_qty: quantity });
     if (error) throw new Error(error.message);
+    res.locals.productChange = { id: data.id, row: data };
     res.json(data);
   } catch (err) {
     res.status(400).json({ error: err.message });
@@ -181,6 +189,7 @@ exports.deleteProduct = async (req, res) => {
       .eq("id", id);
 
     if (error) throw new Error(error.message);
+    res.locals.productChange = { id };
     res.json({ message: "Product deleted successfully" });
   } catch (err) {
     res.status(500).json({ error: err.message });

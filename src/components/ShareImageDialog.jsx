@@ -16,7 +16,7 @@ const ShareImageDialog = ({ target, onClose }) => {
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
 
-  const { element, fileName = "invoice.png", phone = "", text = "", title = "Share Invoice" } = target;
+  const { element, fileName = "invoice.png", phone = "", title = "Share Invoice" } = target;
 
   useEffect(() => {
     let cancelled = false;

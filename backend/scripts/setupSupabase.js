@@ -1,10 +1,7 @@
 const path = require("path");
 require("dotenv").config({ path: path.resolve(__dirname, "../.env") });
-const { createClient } = require("@supabase/supabase-js");
 const { Pool } = require("pg");
 
-const SUPABASE_URL = process.env.SUPABASE_URL;
-const SERVICE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
 const DB_URL = process.env.DATABASE_URL;
 
 if (!DB_URL) {

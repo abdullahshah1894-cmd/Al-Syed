@@ -1,4 +1,4 @@
-import { useState, useCallback } from "react";
+import { useState, useCallback, useMemo, useDeferredValue } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useApp, SELLERS } from "../context/AppContext";
 import { useAuth } from "../context/AuthContext";
@@ -8,6 +8,8 @@ import ReplaceItemModal from "../components/ReplaceItemModal";
 import { useShareImage } from "../components/useShareImage";
 import { printElement } from "../services/printReceipt";
 import { Page, PageHeader, Card, Badge, Money, Button, IconButton, Field, Input, Select, Textarea, Segmented, TableWrap, Th, Td, EmptyState, Modal, inputClass } from "../components/ui";
+import Pagination from "../components/Pagination";
+import { usePagination } from "../components/usePagination";
 import { itemImeis, isSettlement } from "../utils/sales";
 
 const billSeller = (bill) => bill.sellerName || bill.cashierName || "Store";
@@ -117,14 +119,16 @@ const Bills = () => {
   const [filter, setFilter] = useState("all");
 
   const currency = shopSettings.currencySymbol || "Rs";
-  const cleanSearch = searchTerm.replace(/[-\s]/g, "").toLowerCase();
-
-  const filteredSales = sales.filter(
-    (s) =>
+  const deferredSearch = useDeferredValue(searchTerm);
+  const filteredSales = useMemo(() => {
+    const cleanSearch = deferredSearch.replace(/[-\s]/g, "").toLowerCase();
+    const query = deferredSearch.toLowerCase();
+    return sales.filter((s) =>
       (s.billNumber || "").replace(/[-\s]/g, "").toLowerCase().includes(cleanSearch) ||
-      (s.customerName || "").toLowerCase().includes(searchTerm.toLowerCase()) ||
+      (s.customerName || "").toLowerCase().includes(query) ||
       (s.customerPhone || "").replace(/[-\s]/g, "").includes(cleanSearch)
-  );
+    );
+  }, [sales, deferredSearch]);
 
   const openBill = (bill) => {
     setSelectedBillId(bill.id);
@@ -293,14 +297,14 @@ const Bills = () => {
     ) : null;
 
   // List filter (on top of the search)
-  const matchesFilter = (s) => {
+  const visibleSales = useMemo(() => filteredSales.filter((s) => {
     if (filter === "due") return Number(s.dueAmount || 0) > 0;
     if (filter === "paid") return Number(s.dueAmount || 0) <= 0 && s.paymentStatus !== "returned" && !isSettlement(s);
     if (filter === "returns") return s.paymentStatus === "returned" || hasReturns(s);
     if (filter === "receipts") return isSettlement(s);
     return true;
-  };
-  const visibleSales = filteredSales.filter(matchesFilter);
+  }), [filteredSales, filter]);
+  const billPage = usePagination(visibleSales, JSON.stringify([deferredSearch, filter]));
 
   // Small pieces shared by the table (desktop) and the cards (phone)
   const itemsList = (sale) => (
@@ -436,7 +440,7 @@ const Bills = () => {
                   </tr>
                 </thead>
                 <tbody>
-                  {visibleSales.map((sale) => (
+                  {billPage.items.map((sale) => (
                     <tr key={sale.id} className="hover:bg-sunken/50 transition-colors align-top">
                       <Td className="align-top">
                         <div className="font-mono font-semibold text-brand-700 whitespace-nowrap">{sale.billNumber}</div>
@@ -461,7 +465,7 @@ const Bills = () => {
 
             {/* Phone: one card per bill */}
             <ul className="md:hidden divide-y divide-line">
-              {visibleSales.map((sale) => (
+              {billPage.items.map((sale) => (
                 <li key={sale.id} className="p-4 space-y-3">
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
@@ -487,6 +491,7 @@ const Bills = () => {
                 </li>
               ))}
             </ul>
+            <Pagination {...billPage} />
           </>
         )}
       </Card>

@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useCallback } from "react";
+import { useState, useRef, useEffect, useCallback, useMemo, useDeferredValue } from "react";
 import { useApp, SELLERS } from "../context/AppContext";
 import {
   ShoppingCart, Search, Plus, Minus, Trash2, UserPlus, Printer,
@@ -6,6 +6,9 @@ import {
 } from "lucide-react";
 
 import { printElement } from "../services/printReceipt";
+import ProductGrid from "../components/ProductGrid";
+import Pagination from "../components/Pagination";
+import { usePagination } from "../components/usePagination";
 import { itemImeis } from "../utils/sales";
 import { useShareImage } from "../components/useShareImage";
 import {
@@ -215,26 +218,24 @@ const POS = () => {
   }, []);
 
   // Filter customers: show customers belonging to selected seller first, then others
-  const filteredCustomers = customers.filter((c) => {
-    if (!customerSearch.trim()) return true;
-    const q = customerSearch.toLowerCase();
-    return (c.name || "").toLowerCase().includes(q) || (c.phone || "").includes(q);
-  });
+  const deferredCustomerSearch = useDeferredValue(customerSearch);
+  const deferredProductSearch = useDeferredValue(searchTerm);
+  const sortedCustomers = useMemo(() => {
+    const query = deferredCustomerSearch.trim().toLowerCase();
+    const seller = selectedSeller.toLowerCase();
+    const filtered = customers.filter((c) =>
+      !query || (c.name || "").toLowerCase().includes(query) || (c.phone || "").includes(query)
+    );
+    // Keep the seller's customers first, preserving order within each group.
+    return filtered.sort((a, b) =>
+      Number((b.sellerName || "").toLowerCase() === seller) - Number((a.sellerName || "").toLowerCase() === seller)
+    );
+  }, [customers, deferredCustomerSearch, selectedSeller]);
 
-  // Sort: seller's customers first
-  const sortedCustomers = [...filteredCustomers].sort((a, b) => {
-    const aMatch = (a.sellerName || "").toLowerCase() === selectedSeller.toLowerCase();
-    const bMatch = (b.sellerName || "").toLowerCase() === selectedSeller.toLowerCase();
-    if (aMatch && !bMatch) return -1;
-    if (!aMatch && bMatch) return 1;
-    return 0;
-  });
-
-  // Filter products by search
-  const filteredProducts = products.filter((p) => {
-    const query = searchTerm.toLowerCase().trim();
-    if (!query) return true;
-    return (
+  const filteredProducts = useMemo(() => {
+    const query = deferredProductSearch.toLowerCase().trim();
+    if (!query) return products;
+    return products.filter((p) =>
       (p.name || "").toLowerCase().includes(query) ||
       (p.brand || "").toLowerCase().includes(query) ||
       (p.barcode || "").includes(query) ||
@@ -244,7 +245,9 @@ const POS = () => {
         (i.imei2 && i.imei2.includes(query))
       )
     );
-  });
+  }, [products, deferredProductSearch]);
+
+  const productPage = usePagination(filteredProducts, deferredProductSearch, 48);
 
   // Add product to cart
   // A product already in the cart keeps the price typed for it; otherwise its saved sale price
@@ -388,11 +391,11 @@ const POS = () => {
     );
   };
 
-  const openAddToCart = (product) => {
+  const openAddToCart = useCallback((product) => {
     setMultiAddImeis([]);
     setMultiAddQty("1");
     setProductToAdd(product);
-  };
+  }, []);
   const closeAddToCart = useCallback(() => {
     setProductToAdd(null);
     setMultiAddImeis([]);
@@ -735,37 +738,10 @@ const POS = () => {
               }
             />
           ) : (
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-3">
-              {filteredProducts.map((product) => {
-                const inStockImeis = (product.imeis || []).filter((i) => i.status === "in_stock").length;
-                const available = product.imeis && product.imeis.length > 0 ? inStockImeis : product.quantity;
-                const outOfStock = available <= 0;
-                const lowStock = !outOfStock && available <= Number(product.minStockAlert || 0);
-                return (
-                  <button
-                    type="button"
-                    key={product.id}
-                    onClick={() => !outOfStock && openAddToCart(product)}
-                    disabled={outOfStock}
-                    className={cx(
-                      "text-left p-3 rounded-2xl border bg-surface flex flex-col gap-1 min-h-[7.5rem] transition-colors",
-                      outOfStock
-                        ? "border-line opacity-60 cursor-not-allowed"
-                        : "border-line shadow-card hover:border-brand-300 hover:bg-brand-50/40 cursor-pointer"
-                    )}
-                  >
-                    <span className="font-semibold text-ink text-sm leading-snug line-clamp-2">{product.name}</span>
-                    <span className="text-xs text-muted truncate">{[product.brand, product.model].filter(Boolean).join(" ") || " "}</span>
-                    <span className="mt-auto pt-2 flex flex-wrap items-center justify-between gap-1.5">
-                      <Money amount={product.salePrice} className="text-sm font-semibold text-ink" />
-                      <Badge tone={outOfStock ? "khata" : lowStock ? "saffron" : "paid"}>
-                        {outOfStock ? "Out of stock" : `${available} left`}
-                      </Badge>
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
+            <>
+              <ProductGrid products={productPage.items} onSelect={openAddToCart} />
+              <Pagination {...productPage} />
+            </>
           )}
         </div>
       </section>

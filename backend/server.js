@@ -95,8 +95,8 @@ app.get("/api/bootstrap", async (req, res) => {
     const data = await lists.bootstrap(admin);
     res.json({
       ...data,
-      products: (data.products || []).map((p) => hideProductCost(req, p)),
-      sales: (data.sales || []).map((s) => hideSaleCost(req, s)),
+      products: data.products?.map((p) => hideProductCost(req, p)) ?? null,
+      sales: data.sales?.map((s) => hideSaleCost(req, s)) ?? null,
     });
   } catch (err) {
     res.status(500).json({ error: err.message });

@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from "react";
+import { useState, useRef, useEffect, useMemo } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
 import { useApp, SELLERS, getProductStock } from "../context/AppContext";
 import { useAuth } from "../context/AuthContext";
@@ -33,9 +33,9 @@ const Header = ({ onMenu }) => {
   const [showSearch, setShowSearch] = useState(false); // phone: search opens under the bar
   const bellRef = useRef(null);
 
-  const lowStockItems = (products || []).filter(
+  const lowStockItems = useMemo(() => (products || []).filter(
     (p) => p && !p.isDeleted && getProductStock(p) <= Number(p.minStockAlert || 0)
-  );
+  ), [products]);
 
   // Close the low-stock list when clicking elsewhere
   useEffect(() => {

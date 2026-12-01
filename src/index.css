@@ -1,4 +1,6 @@
-@import "tailwindcss";
+@import "tailwindcss" source(none);
+@source "./";
+@source "../index.html";
 
 /* ══════════════════════════════════════════════════════════════════
    AL-SYED design tokens — light "khata" theme

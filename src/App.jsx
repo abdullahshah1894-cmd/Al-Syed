@@ -18,7 +18,27 @@ const page = (load) => {
   pageLoaders.push(load);
   return lazy(load);
 };
-const preloadPages = () => pageLoaders.forEach((load) => load().catch(() => {}));
+const preloadPages = () => {
+  // Avoid a burst of downloads and script compilation while the shop is working.
+  if (navigator.connection?.saveData || /(^|-)2g$/.test(navigator.connection?.effectiveType || "")) return;
+  const schedule = window.requestIdleCallback
+    ? (fn) => window.requestIdleCallback(fn)
+    : (fn) => setTimeout(fn, 1500);
+  const cancel = window.cancelIdleCallback
+    ? (id) => window.cancelIdleCallback(id)
+    : (id) => clearTimeout(id);
+  let stopped = false;
+  let index = 0;
+  let task;
+  const next = () => {
+    if (stopped || index >= pageLoaders.length) return;
+    pageLoaders[index++]().catch(() => {}).finally(() => {
+      if (!stopped && index < pageLoaders.length) task = schedule(next);
+    });
+  };
+  task = schedule(next);
+  return () => { stopped = true; cancel(task); };
+};
 
 const Dashboard = page(() => import("./pages/Dashboard"));
 const POS = page(() => import("./pages/POS"));
@@ -47,10 +67,7 @@ const MainLayout = ({ children }) => {
   // Phone / tablet: the menu is a drawer
   const [menuOpen, setMenuOpen] = useState(false);
   const closeMenu = useCallback(() => setMenuOpen(false), []);
-  useEffect(() => {
-    const idle = window.requestIdleCallback || ((fn) => setTimeout(fn, 1500));
-    idle(preloadPages);
-  }, []);
+  useEffect(preloadPages, []);
   return (
     <div className="min-h-screen lg:flex bg-paper text-ink print:block print:bg-white">
       <Sidebar open={menuOpen} onClose={closeMenu} />

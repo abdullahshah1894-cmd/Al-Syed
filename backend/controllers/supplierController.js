@@ -11,30 +11,11 @@ const pickFields = (body) => {
   return payload;
 };
 
-// What the shop owes a supplier: opening balance + purchases - everything paid
-const withBalances = (suppliers, txs) =>
-  suppliers.map((s) => {
-    const mine = txs.filter((t) => t.supplier_id === s.id);
-    const purchased = mine.filter((t) => t.type === "purchase").reduce((a, t) => a + Number(t.total || 0), 0);
-    const paid = mine.reduce((a, t) => a + Number(t.paid || 0), 0);
-    return {
-      ...s,
-      total_purchased: purchased,
-      total_paid: paid,
-      balance: Number(s.opening_balance || 0) + purchased - paid,
-      last_activity: mine.reduce((d, t) => (t.date > d ? t.date : d), ""),
-    };
-  });
-
 // GET /api/suppliers — suppliers with totals; GET /api/suppliers?withTransactions=1 adds their transactions
 exports.getSuppliers = async (req, res) => {
   try {
-    const { suppliers, transactions: txs } = await lists.suppliers();
-    // Only transactions of suppliers that still exist
-    const ids = new Set((suppliers || []).map((x) => x.id));
-    const liveTxs = (txs || []).filter((t) => ids.has(t.supplier_id));
-    const list = withBalances(suppliers || [], liveTxs);
-    res.json(req.query.withTransactions ? { suppliers: list, transactions: liveTxs } : list);
+    const data = await lists.suppliers();
+    res.json(req.query.withTransactions ? data : data.suppliers);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

@@ -52,7 +52,7 @@ const downloadBlob = (blob, fileName) => {
  *   chat with the text; press Ctrl+V in the chat to paste the image.
  * Returns { method: "shared" | "clipboard" | "download" | "cancelled", message }.
  */
-export const shareImageToWhatsApp = async ({ element, phone, text = "", fileName = "invoice.png" }) => {
+export const shareImageToWhatsApp = async ({ element, phone, fileName = "invoice.png" }) => {
   const blob = await elementToPng(element);
   const file = new File([blob], fileName, { type: "image/png" });
 

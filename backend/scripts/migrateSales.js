@@ -19,7 +19,7 @@ CREATE OR REPLACE FUNCTION public.create_sale(p JSONB) RETURNS JSONB
 LANGUAGE plpgsql AS $fn$
 DECLARE
   uuid_re CONSTANT TEXT := '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$';
-  money_re CONSTANT TEXT := '^[0-9]+(\.[0-9]+)?$';
+  money_re CONSTANT TEXT := '^[0-9]+([.][0-9]+)?$';
   v_now TIMESTAMPTZ := now();
   v_today DATE := (now() AT TIME ZONE 'Asia/Karachi')::date;
   v_sale_id UUID := gen_random_uuid();

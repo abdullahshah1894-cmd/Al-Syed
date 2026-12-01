@@ -18,8 +18,6 @@ import {
   ArrowLeft,
   Smartphone,
   Receipt,
-  FileText,
-  DollarSign,
   Banknote,
   ShoppingBag,
 } from "lucide-react";
@@ -288,8 +286,7 @@ const Dealers = () => {
 
     setIsSavingPurchase(true);
     try {
-      const fn = addDealerPurchase || useApp().addDealerSale;
-      await fn(selectedDealerId, {
+      const saved = await addDealerPurchase(selectedDealerId, {
         amount,
         total: amount,
         paid: num(purchaseForm.paid),
@@ -298,6 +295,7 @@ const Dealers = () => {
         date: purchaseForm.date || today(),
         notes: purchaseForm.notes.trim() || undefined,
       });
+      if (!saved) return;
       setPurchaseModalOpen(false);
       setPurchaseForm({ amount: "", invoiceNumber: "", date: today(), notes: "", paid: "" });
     } catch (err) {

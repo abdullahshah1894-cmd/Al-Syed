@@ -53,6 +53,30 @@ exports.addLedgerEntry = async (req, res) => {
   }
 };
 
+// One upsert statement saves a whole group atomically; ids keep retries idempotent.
+exports.saveLedgerBatch = async (req, res) => {
+  try {
+    const entries = req.body.entries;
+    if (!Array.isArray(entries) || entries.length === 0 || entries.length > 500) {
+      return res.status(400).json({ error: "Send between 1 and 500 ledger entries." });
+    }
+    const ids = new Set();
+    const rows = [];
+    for (const entry of entries) {
+      const id = toUUID(entry?.id);
+      if (!id || ids.has(id)) return res.status(400).json({ error: "Each ledger entry needs a unique valid id." });
+      ids.add(id);
+      rows.push({ ...toRow(entry), id });
+    }
+    // The client already has these rows; avoid returning their entire JSON again.
+    const { error } = await supabase.from("ledger_entries").upsert(rows, { onConflict: "id" });
+    if (error) throw new Error(error.message);
+    res.json({ saved: rows.length });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+};
+
 // Update a ledger entry
 exports.updateLedgerEntry = async (req, res) => {
   try {

@@ -36,17 +36,21 @@ const fetchUser = async (id) => {
   return data;
 };
 const refreshing = new Map();
+const refreshUser = (id) => {
+  if (!refreshing.has(id)) {
+    refreshing.set(id, fetchUser(id).finally(() => refreshing.delete(id)));
+  }
+  return refreshing.get(id);
+};
 const loadUser = async (id) => {
   const hit = userCache.get(id);
   const age = hit ? Date.now() - hit.at : Infinity;
   if (age < FRESH_MS) return hit.user;
   if (age < MAX_STALE_MS) {
-    if (!refreshing.has(id)) {
-      refreshing.set(id, fetchUser(id).catch(() => {}).finally(() => refreshing.delete(id)));
-    }
+    refreshUser(id).catch(() => {});
     return hit.user;
   }
-  return fetchUser(id);
+  return refreshUser(id);
 };
 const forgetUser = (id) => userCache.delete(id);
 
