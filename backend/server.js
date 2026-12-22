@@ -8,7 +8,8 @@ try {
   console.error(`
 [Backend] CANNOT START: ${err.message}
 `);
-  process.exit(1);
+  if (require.main === module) process.exit(1);
+  throw err;
 }
 const express = require("express");
 const cors = require("cors");
@@ -57,7 +58,11 @@ app.get("/api/health", async (req, res) => {
   });
 });
 
-// Login is public; every other API route needs a logged-in user
+// Access key gate (when ACCESS_KEY env var is set): blocks login and all API routes until unlocked
+const { requireAccessKey } = require("./middleware/accessKey");
+app.use("/api", requireAccessKey);
+
+// Login is public (once unlocked); every other API route needs a logged-in user
 const { requireAuth, requireAdmin } = require("./middleware/auth");
 app.use("/api/auth", require("./routes/authRoutes"));
 app.use("/api", requireAuth);
@@ -118,9 +123,9 @@ app.use("/api/settings", require("./routes/settingsRoutes"));
 // Unknown API path: answer instead of hanging
 app.use("/api", (req, res) => res.status(404).json({ error: `Not found: ${req.method} ${req.originalUrl}` }));
 
-// Serve the built app in production (npm run build). File names under /assets change with every
-// build, so the browser may keep them for a year; index.html is always checked for a new version.
-if (process.env.NODE_ENV === "production") {
+// Serve the built app in production (npm run build) when running as a standalone server.
+// On Vercel, static assets and SPA routing are served directly by Vercel's CDN.
+if (process.env.NODE_ENV === "production" && !process.env.VERCEL) {
   const dist = path.join(__dirname, "../dist");
   app.use("/assets", express.static(path.join(dist, "assets"), { immutable: true, maxAge: "1y" }));
   app.use(express.static(dist, { index: false }));
@@ -128,27 +133,38 @@ if (process.env.NODE_ENV === "production") {
     res.set("Cache-Control", "no-cache");
     res.sendFile(path.join(dist, "index.html"));
   });
-} else {
+} else if (!process.env.VERCEL) {
   app.get("/", (req, res) => res.send("Mobile Shop ERP Backend Server — Supabase Edition — Live!"));
 }
 
-// Start Server: connect the cache, start listening, then load the main lists in the background
-const PORT = process.env.PORT || 5000;
-connectCache().then(() => {
-  app.listen(PORT, () => {
-    console.log(`[Backend] Server live → http://localhost:${PORT}`);
-    console.log(`[Backend] Database → Supabase project ${PROJECT_REF}`);
-    console.log(`[Backend] API → http://localhost:${PORT}/api/health`);
-    checkDatabase().then((db) => {
-      if (!db.ok) console.error(`[Backend] CANNOT READ THE SHOP'S DATA: ${db.error}`);
-      else if (db.products === 0) {
-        console.warn(`[Backend] Connected, but project ${db.project} has no products. If this shop already has stock, SUPABASE_URL in backend/.env points to the wrong project.`);
-      } else console.log(`[Backend] Database OK → ${db.products} products`);
-    });
-    lists.warmUp();
-  });
-});
+let readyPromise = null;
+const ensureReady = () => {
+  if (!readyPromise) readyPromise = connectCache();
+  return readyPromise;
+};
+app.ensureReady = ensureReady;
 
-const shutdown = () => closeCache().finally(() => process.exit(0));
-process.on("SIGINT", shutdown);
-process.on("SIGTERM", shutdown);
+// Start Server when invoked directly: connect the cache, start listening, then load the main lists
+if (require.main === module) {
+  const PORT = process.env.PORT || 5000;
+  ensureReady().then(() => {
+    app.listen(PORT, () => {
+      console.log(`[Backend] Server live → http://localhost:${PORT}`);
+      console.log(`[Backend] Database → Supabase project ${PROJECT_REF}`);
+      console.log(`[Backend] API → http://localhost:${PORT}/api/health`);
+      checkDatabase().then((db) => {
+        if (!db.ok) console.error(`[Backend] CANNOT READ THE SHOP'S DATA: ${db.error}`);
+        else if (db.products === 0) {
+          console.warn(`[Backend] Connected, but project ${db.project} has no products. If this shop already has stock, SUPABASE_URL in backend/.env points to the wrong project.`);
+        } else console.log(`[Backend] Database OK → ${db.products} products`);
+      });
+      lists.warmUp();
+    });
+  });
+
+  const shutdown = () => closeCache().finally(() => process.exit(0));
+  process.on("SIGINT", shutdown);
+  process.on("SIGTERM", shutdown);
+}
+
+module.exports = app;

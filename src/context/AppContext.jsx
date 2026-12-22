@@ -38,8 +38,9 @@ const applySaleToStock = (products, items) =>
   });
 
 // Was this sale made by this seller (name in lower case)?
+// Uses the effective seller (sellerName overrides original cashierName when a bill is reassigned).
 const soldBy = (s, seller) =>
-  (s.sellerName || "").toLowerCase() === seller || (s.cashierName || "").toLowerCase() === seller;
+  (s.sellerName || s.cashierName || "").trim().toLowerCase() === seller;
 
 // Move a customer's Udhaar by what a bill or receipt changed it (balance_effect from the server)
 const applyBalanceEffect = (customers, customerId, effect) =>
@@ -648,6 +649,24 @@ const normalizeProduct = (p) => {
     }
   };
 
+  // Deduct stock for Ledger replacement items (no customer bill created)
+  const replaceLedgerStock = async (items) => {
+    try {
+      const res = await api.replaceLedgerStock(items);
+      const updated = (res?.updatedProducts || []).map(normalizeProduct);
+      if (updated.length > 0) {
+        ++requestSeq.current.products;
+        const byId = new Map(updated.map((p) => [p.id, p]));
+        setProducts((prev) => prev.map((p) => byId.get(p.id) || p));
+      }
+      refreshInBackground(refreshProducts);
+      return res;
+    } catch (err) {
+      notifyError("Stock replacement", err);
+      return null;
+    }
+  };
+
   // Log a warranty claim ({ issue, claimType, status, notes })
   const addWarrantyClaim = async (imei, claim) => {
     try {
@@ -1177,6 +1196,7 @@ const normalizeProduct = (p) => {
         updateCustomer,
         deleteCustomer,
         addStock,
+        replaceLedgerStock,
         addWarrantyClaim,
         updateWarrantyClaim,
         refreshProducts,

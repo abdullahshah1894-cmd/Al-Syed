@@ -10,12 +10,33 @@ const reads = createReadPool();
 
 export const TOKEN_KEY = "pos_token";
 export const USER_KEY = "pos_user";
+export const ACCESS_TOKEN_KEY = "alsyed.access_token";
 
 // The token is kept in memory too, so login still works when browser storage is blocked
 let memoryToken = null;
+let memoryAccessToken = null;
+let accessLockedHandler = null;
+
+export const setOnAccessLocked = (handler) => {
+  accessLockedHandler = handler;
+};
+
 export const setSessionToken = (token) => {
   reads.clear();
   memoryToken = token || null;
+};
+
+export const setAccessToken = (token) => {
+  reads.clear();
+  memoryAccessToken = token || null;
+  try {
+    // Remove any legacy persistent token and keep the access gate token strictly per-tab (sessionStorage)
+    localStorage.removeItem(ACCESS_TOKEN_KEY);
+    if (token) sessionStorage.setItem(ACCESS_TOKEN_KEY, token);
+    else sessionStorage.removeItem(ACCESS_TOKEN_KEY);
+  } catch {
+    // storage unavailable; in-memory token is used
+  }
 };
 
 const readToken = () => {
@@ -26,9 +47,18 @@ const readToken = () => {
   }
 };
 
+const readAccessToken = () => {
+  try {
+    return sessionStorage.getItem(ACCESS_TOKEN_KEY) || memoryAccessToken;
+  } catch {
+    return memoryAccessToken;
+  }
+};
+
 // Throws on any failure (network down, 4xx/5xx) with the server's error message.
 const request = async (url, options = {}) => {
   const token = readToken();
+  const accessToken = readAccessToken();
   let res;
   try {
     res = await fetch(url, {
@@ -36,6 +66,7 @@ const request = async (url, options = {}) => {
       headers: {
         "Content-Type": "application/json",
         ...(token && { Authorization: `Bearer ${token}` }),
+        ...(accessToken && { "X-Access-Token": accessToken }),
         ...options.headers,
       },
     });
@@ -43,7 +74,7 @@ const request = async (url, options = {}) => {
     throw new Error("Cannot reach the server. Check that the backend is running and you are online.", { cause: e });
   }
   // Session expired or missing: back to the login screen (not for the login call itself)
-  if (res.status === 401 && !url.endsWith("/auth/login")) {
+  if (res.status === 401 && !url.endsWith("/auth/login") && !url.endsWith("/auth/unlock")) {
     memoryToken = null;
     try {
       localStorage.removeItem(TOKEN_KEY);
@@ -66,7 +97,11 @@ const request = async (url, options = {}) => {
   }
   if (!res.ok) {
     const err = await res.json().catch(() => ({ error: res.statusText }));
-    throw Object.assign(new Error(err.message || err.error || res.statusText), { status: res.status });
+    if (res.status === 403 && err.code === "ACCESS_KEY_REQUIRED") {
+      setAccessToken(null);
+      accessLockedHandler?.();
+    }
+    throw Object.assign(new Error(err.message || err.error || res.statusText), { status: res.status, code: err.code });
   }
   return await res.json();
 };
@@ -128,6 +163,7 @@ export const api = {
   updateLedgerEntry: (id, data) => send("PUT", `${API_BASE}/ledger/${id}`, data),
   deleteLedgerEntry: (id) => send("DELETE", `${API_BASE}/ledger/${id}`),
   setOpeningBalance: (date, amount) => send("POST", `${API_BASE}/ledger/opening`, { date, amount }),
+  replaceLedgerStock: (items) => send("POST", `${API_BASE}/ledger/replace-stock`, { items }),
 
   // ── Customers ─────────────────────────────────────
   getCustomers: () => fetchJson(`${API_BASE}/customers`),
@@ -141,7 +177,9 @@ export const api = {
   addWarrantyClaim: (imei, data) => send("POST", `${API_BASE}/warranties/${imei}/claims`, data),
   updateWarrantyClaim: (imei, claimId, data) => send("PUT", `${API_BASE}/warranties/${imei}/claims/${claimId}`, data),
 
-  // ── Auth ──────────────────────────────────────────
+  // ── Auth & Access Gate ────────────────────────────
+  getAccessStatus: () => request(`${API_BASE}/auth/access-status`),
+  unlockApp: (key) => send("POST", `${API_BASE}/auth/unlock`, { key }),
   login: (data) => send("POST", `${API_BASE}/auth/login`, data),
   getUsers: () => fetchJson(`${API_BASE}/auth/users`),
   createUser: (data) => send("POST", `${API_BASE}/auth/users`, data),

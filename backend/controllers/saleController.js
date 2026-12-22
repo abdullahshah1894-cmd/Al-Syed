@@ -88,7 +88,20 @@ exports.updateSale = async (req, res) => {
 
     const { data, error } = await supabase.rpc("update_sale", { p_sale: req.params.id, p });
     if (error) throw new Error(error.message);
-    res.json(data);
+
+    // Keep cashier_name aligned with the reassigned seller so all reports and filters shift cleanly
+    let finalSale = data;
+    if (b.sellerName !== undefined) {
+      const { data: synced, error: syncErr } = await supabase
+        .from("sales")
+        .update({ cashier_name: b.sellerName || null })
+        .eq("id", req.params.id)
+        .select()
+        .single();
+      if (!syncErr && synced) finalSale = synced;
+    }
+
+    res.json(hideSaleCost(req, finalSale));
   } catch (err) {
     res.status(400).json({ error: err.message });
   }

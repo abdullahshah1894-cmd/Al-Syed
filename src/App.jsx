@@ -1,6 +1,6 @@
 import { useState, useCallback, useEffect, lazy, Suspense } from "react";
 import { BrowserRouter as Router, Routes, Route, Navigate, useLocation } from "react-router-dom";
-import { AuthProvider } from "./context/AuthContext";
+import { AuthProvider, useAuth } from "./context/AuthContext";
 import { AppProvider } from "./context/AppContext";
 
 import ProtectedRoute from "./components/ProtectedRoute";
@@ -9,6 +9,7 @@ import Sidebar from "./components/Sidebar";
 import Header from "./components/Header";
 import DataProblemBanner from "./components/DataProblemBanner";
 
+import AccessGate from "./pages/AccessGate";
 import Login from "./pages/Login";
 
 // Each page is its own file, so the app opens without loading every screen first.
@@ -84,173 +85,193 @@ const MainLayout = ({ children }) => {
   );
 };
 
+const AppShell = () => {
+  const { accessChecking, accessUnlocked } = useAuth();
+
+  if (accessChecking) {
+    return (
+      <div className="min-h-screen bg-paper flex items-center justify-center p-6 text-sm text-muted">
+        Checking access…
+      </div>
+    );
+  }
+
+  if (!accessUnlocked) {
+    return <AccessGate />;
+  }
+
+  return (
+    <AppProvider>
+      <Router>
+        <Routes>
+          {/* Public Login Route */}
+          <Route path="/login" element={<Login />} />
+
+          {/* Protected Routes for Cashier & Admin */}
+          <Route element={<ProtectedRoute allowedRoles={["admin", "cashier"]} />}>
+            <Route
+              path="/dashboard"
+              element={
+                <MainLayout>
+                  <Dashboard />
+                </MainLayout>
+              }
+            />
+            <Route
+              path="/pos"
+              element={
+                <MainLayout>
+                  <POS />
+                </MainLayout>
+              }
+            />
+            <Route
+              path="/inventory"
+              element={
+                <MainLayout>
+                  <Inventory />
+                </MainLayout>
+              }
+            />
+            <Route
+              path="/products"
+              element={<Navigate to="/inventory" replace />}
+            />
+            <Route
+              path="/imei-checker"
+              element={
+                <MainLayout>
+                  <ImeiChecker />
+                </MainLayout>
+              }
+            />
+            {/* Customer accounts live in Pending Payments now */}
+            <Route
+              path="/customers"
+              element={<Navigate to="/pending-payments" replace />}
+            />
+            <Route
+              path="/bills"
+              element={
+                <MainLayout>
+                  <Bills />
+                </MainLayout>
+              }
+            />
+            <Route
+              path="/pending-payments"
+              element={
+                <MainLayout>
+                  <PendingPayments />
+                </MainLayout>
+              }
+            />
+            <Route
+              path="/warranties"
+              element={
+                <MainLayout>
+                  <Warranties />
+                </MainLayout>
+              }
+            />
+            <Route
+              path="/mobile-issues"
+              element={
+                <MainLayout>
+                  <MobileIssues />
+                </MainLayout>
+              }
+            />
+            <Route
+              path="/ledger"
+              element={
+                <MainLayout>
+                  <Ledger />
+                </MainLayout>
+              }
+            />
+            <Route
+              path="/expenses"
+              element={
+                <MainLayout>
+                  <Expenses />
+                </MainLayout>
+              }
+            />
+            <Route
+              path="/sellers"
+              element={
+                <MainLayout>
+                  <Sellers />
+                </MainLayout>
+              }
+            />
+            <Route
+              path="/dealers"
+              element={
+                <MainLayout>
+                  <Dealers />
+                </MainLayout>
+              }
+            />
+          </Route>
+
+          {/* Admin-Only Protected Routes */}
+          <Route element={<ProtectedRoute allowedRoles={["admin"]} layout={MainLayout} />}>
+            <Route
+              path="/suppliers"
+              element={
+                <MainLayout>
+                  <Suppliers />
+                </MainLayout>
+              }
+            />
+            <Route
+              path="/reports"
+              element={
+                <MainLayout>
+                  <SalesReports />
+                </MainLayout>
+              }
+            />
+            <Route
+              path="/valuation"
+              element={
+                <MainLayout>
+                  <InventoryValuation />
+                </MainLayout>
+              }
+            />
+            <Route
+              path="/zakat"
+              element={
+                <MainLayout>
+                  <ZakatCalculator />
+                </MainLayout>
+              }
+            />
+            <Route
+              path="/settings"
+              element={
+                <MainLayout>
+                  <Settings />
+                </MainLayout>
+              }
+            />
+          </Route>
+
+          {/* Fallback Redirect */}
+          <Route path="*" element={<Navigate to="/dashboard" replace />} />
+        </Routes>
+      </Router>
+    </AppProvider>
+  );
+};
+
 function App() {
   return (
     <AuthProvider>
-      <AppProvider>
-        <Router>
-          <Routes>
-            {/* Public Login Route */}
-            <Route path="/login" element={<Login />} />
-
-            {/* Protected Routes for Cashier & Admin */}
-            <Route element={<ProtectedRoute allowedRoles={["admin", "cashier"]} />}>
-              <Route
-                path="/dashboard"
-                element={
-                  <MainLayout>
-                    <Dashboard />
-                  </MainLayout>
-                }
-              />
-              <Route
-                path="/pos"
-                element={
-                  <MainLayout>
-                    <POS />
-                  </MainLayout>
-                }
-              />
-              <Route
-                path="/inventory"
-                element={
-                  <MainLayout>
-                    <Inventory />
-                  </MainLayout>
-                }
-              />
-              <Route
-                path="/products"
-                element={<Navigate to="/inventory" replace />}
-              />
-              <Route
-                path="/imei-checker"
-                element={
-                  <MainLayout>
-                    <ImeiChecker />
-                  </MainLayout>
-                }
-              />
-              {/* Customer accounts live in Pending Payments now */}
-              <Route
-                path="/customers"
-                element={<Navigate to="/pending-payments" replace />}
-              />
-              <Route
-                path="/bills"
-                element={
-                  <MainLayout>
-                    <Bills />
-                  </MainLayout>
-                }
-              />
-              <Route
-                path="/pending-payments"
-                element={
-                  <MainLayout>
-                    <PendingPayments />
-                  </MainLayout>
-                }
-              />
-              <Route
-                path="/warranties"
-                element={
-                  <MainLayout>
-                    <Warranties />
-                  </MainLayout>
-                }
-              />
-              <Route
-                path="/mobile-issues"
-                element={
-                  <MainLayout>
-                    <MobileIssues />
-                  </MainLayout>
-                }
-              />
-              <Route
-                path="/ledger"
-                element={
-                  <MainLayout>
-                    <Ledger />
-                  </MainLayout>
-                }
-              />
-              <Route
-                path="/expenses"
-                element={
-                  <MainLayout>
-                    <Expenses />
-                  </MainLayout>
-                }
-              />
-              <Route
-                path="/sellers"
-                element={
-                  <MainLayout>
-                    <Sellers />
-                  </MainLayout>
-                }
-              />
-              <Route
-                path="/dealers"
-                element={
-                  <MainLayout>
-                    <Dealers />
-                  </MainLayout>
-                }
-              />
-            </Route>
-
-            {/* Admin-Only Protected Routes */}
-            <Route element={<ProtectedRoute allowedRoles={["admin"]} layout={MainLayout} />}>
-              <Route
-                path="/suppliers"
-                element={
-                  <MainLayout>
-                    <Suppliers />
-                  </MainLayout>
-                }
-              />
-              <Route
-                path="/reports"
-                element={
-                  <MainLayout>
-                    <SalesReports />
-                  </MainLayout>
-                }
-              />
-              <Route
-                path="/valuation"
-                element={
-                  <MainLayout>
-                    <InventoryValuation />
-                  </MainLayout>
-                }
-              />
-              <Route
-                path="/zakat"
-                element={
-                  <MainLayout>
-                    <ZakatCalculator />
-                  </MainLayout>
-                }
-              />
-              <Route
-                path="/settings"
-                element={
-                  <MainLayout>
-                    <Settings />
-                  </MainLayout>
-                }
-              />
-            </Route>
-
-            {/* Fallback Redirect */}
-            <Route path="*" element={<Navigate to="/dashboard" replace />} />
-          </Routes>
-        </Router>
-      </AppProvider>
+      <AppShell />
     </AuthProvider>
   );
 }

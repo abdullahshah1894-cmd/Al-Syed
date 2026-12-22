@@ -28,6 +28,7 @@ const ledger = new Map();
 const requests = [];
 app.use("/api", (req, res, next) => { requests.push(`${req.method} ${req.url}`); next(); });
 app.get("/__test/state", (req, res) => res.json({ requests, products: data.products, ledger: [...ledger.values()] }));
+app.get("/api/auth/access-status", (req, res) => res.json({ required: false, unlocked: true }));
 app.get("/api/bootstrap", (req, res) => res.json(data));
 app.get("/api/ledger", (req, res) => res.json([...ledger.values()]));
 app.post("/api/ledger/batch", (req, res) => {

@@ -163,6 +163,8 @@ const cached = async (group, key, loader) => {
   const currentVer = await getGroupVersion(group);
   const fullKey = `${PREFIX}${group}:${key}`;
   const l1Entry = l1Store.get(fullKey);
+  // On serverless without shared Redis, skip cross-request L1 caching so separate instances never serve stale rows
+  const skipL1AcrossRequests = Boolean(process.env.VERCEL) && !redisStore && !process.env.CACHE_TTL_SECONDS;
 
   // Share one load per generation, including Redis reads and background refreshes.
   // An invalidation must never join an older load or return pre-save rows.
@@ -175,7 +177,9 @@ const cached = async (group, key, loader) => {
         if (redisVal) {
           try {
             const parsed = JSON.parse(redisVal);
-            if ((generations.get(group) || 0) === currentVer) l1Store.set(fullKey, parsed, currentVer, TTL_SECONDS);
+            if (!skipL1AcrossRequests && (generations.get(group) || 0) === currentVer) {
+              l1Store.set(fullKey, parsed, currentVer, TTL_SECONDS);
+            }
             return parsed;
           } catch {
             // Invalid JSON: continue to the database loader.
@@ -183,7 +187,9 @@ const cached = async (group, key, loader) => {
         }
       }
       const data = await loader();
-      if ((generations.get(group) || 0) === currentVer) l1Store.set(fullKey, data, currentVer, TTL_SECONDS);
+      if (!skipL1AcrossRequests && (generations.get(group) || 0) === currentVer) {
+        l1Store.set(fullKey, data, currentVer, TTL_SECONDS);
+      }
       if (redisStore) {
         await safely(() => redisStore.set(`${fullKey}:${currentVer}`, data, TTL_SECONDS));
       }
@@ -193,7 +199,7 @@ const cached = async (group, key, loader) => {
     return promise;
   };
 
-  if (l1Entry && l1Entry.version === currentVer) {
+  if (!skipL1AcrossRequests && l1Entry && l1Entry.version === currentVer) {
     // Only age-expired rows may be served while refreshing. Written data is awaited.
     if (l1Entry.exp && l1Entry.exp <= Date.now()) {
       load().catch((err) => warn(`Background revalidate of ${group} failed: ${err.message}`));
@@ -210,6 +216,7 @@ let pendingWarm = new Set();
 let warmTimer = null;
 
 const warmSoon = (groups, delayMs = 50) => {
+  if (process.env.VERCEL) return;
   groups.forEach((g) => warmers.has(g) && pendingWarm.add(g));
   if (warmTimer || pendingWarm.size === 0) return;
   warmTimer = setTimeout(() => {

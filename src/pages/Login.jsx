@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useNavigate, useLocation, Navigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
-import { AlertCircle, Eye, EyeOff, LogIn } from "lucide-react";
+import { AlertCircle, Eye, EyeOff, Lock, LogIn } from "lucide-react";
 import { Button, Field, Input } from "../components/ui";
 
 const Login = () => {
@@ -10,7 +10,7 @@ const Login = () => {
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
-  const { login, token } = useAuth();
+  const { login, token, accessRequired, lockAccess } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   // Back to the page that sent us here (ProtectedRoute remembers it), else the dashboard
@@ -97,6 +97,16 @@ const Login = () => {
             <Button type="submit" size="lg" icon={LogIn} loading={submitting} className="w-full">
               {submitting ? "Logging in…" : "Log in"}
             </Button>
+
+            {accessRequired && (
+              <button
+                type="button"
+                onClick={lockAccess}
+                className="w-full inline-flex items-center justify-center gap-1.5 pt-1 text-xs text-muted hover:text-ink transition-colors"
+              >
+                <Lock size={13} /> Lock shop access
+              </button>
+            )}
           </form>
         </div>
 

@@ -23,7 +23,8 @@ import {
   User,
   Lock,
   Pencil,
-  ChevronDown
+  ChevronDown,
+  RotateCcw
 } from "lucide-react";
 import { Page, PageHeader, Card, Stat, Badge, Button, IconButton, Field, Input, Segmented, Modal, inputClass } from "../components/ui";
 
@@ -97,15 +98,15 @@ const isFocusBusy = (scanEl) => {
   return !!(a.matches?.("input, select, textarea, [contenteditable='true']") || a.closest?.('[role="dialog"]'));
 };
 
-// Screen row ⇄ ledger_entries row. The full screen row is kept in `extra.ui` so it reloads exactly as shown.
+  // Screen row ⇄ ledger_entries row. The full screen row is kept in `extra.ui` so it reloads exactly as shown.
 const toDbEntry = (e) => ({
   id: e.id,
   type: e.type,
   date: e.date,
   description: e.description,
   qty: e.qty,
-  rate: e.rate,
-  amount: e.type === "item" ? Number(e.qty || 0) * Number(e.rate || 0) : 0,
+  rate: e.isReplacement ? 0 : e.rate,
+  amount: e.type === "item" && !e.isReplacement ? Number(e.qty || 0) * Number(e.rate || 0) : 0,
   debit: e.debit,
   credit: e.credit,
   parentInvoiceId: e.parentInvoiceId || null,
@@ -141,7 +142,7 @@ const fromDbEntry = (r) => {
 // ── Component ────────────────────────────────────────────────────────────────
 const Ledger = () => {
   // allCustomers (not the header-filtered list) so a customer added here is always found
-  const { products, shopSettings, allCustomers, recordSale, addCustomer, refreshProducts } = useApp();
+  const { products, shopSettings, allCustomers, recordSale, replaceLedgerStock, addCustomer, refreshProducts } = useApp();
   // Latest product list for queued scans (a scan's closure would otherwise see the list from when it was typed)
   const productsRef = useRef(products);
   useEffect(() => {
@@ -161,6 +162,7 @@ const Ledger = () => {
 
   // Scan / lookup state
   const [scanInput, setScanInput] = useState("");
+  const [scanMode, setScanMode] = useState("sale"); // "sale" | "replace"
   const [scanStatus, setScanStatus] = useState(null); // { type: "success"|"error", message }
   const scanRef = useRef(null);
   const receiptRef = useRef(null);
@@ -588,11 +590,19 @@ const Ledger = () => {
       // Ensure we have an active invoice (created once, reused for the rest of the loop)
       if (!invId) invId = createInvoice();
       const itemInvId = invId;
+      const isRep = scanMode === "replace";
+      const defaultPrice = Number(
+        product.salePrice ??
+        product.sale_price ??
+        product.purchasePrice ??
+        product.purchase_price ??
+        0
+      );
 
       // Add or update item in local state
       changeEntries((prev) => {
         const existingIdx = prev.findIndex(
-          (e) => e.parentInvoiceId === itemInvId && e.productId === product.id
+          (e) => e.parentInvoiceId === itemInvId && e.productId === product.id && Boolean(e.isReplacement) === isRep
         );
 
         let updated;
@@ -605,28 +615,19 @@ const Ledger = () => {
               if (imei) {
                 newImeiList.push(imei.imei || imei.imei1);
               }
-              const itemRate = Number(product.salePrice ?? product.sale_price ?? product.purchasePrice ?? product.purchase_price ?? 0);
-              
               return { 
                 ...e, 
                 qty: newQty,
                 imeisArray: newImeiList,
-                // Keep a rate the user typed (or is typing); fill it only when the line never had one
-                rate: Number(e.rate) > 0 || e.rate === "" ? e.rate : itemRate,
+                defaultPrice: e.defaultPrice ?? defaultPrice,
+                // Replacement items stay Rs 0 (not added to bill); sale items keep typed rate or fill default
+                rate: isRep ? 0 : (Number(e.rate) > 0 || e.rate === "" ? e.rate : defaultPrice),
                 description: `${product.name}`
               };
             }
             return e;
           });
         } else {
-          const itemRate = Number(
-            product.salePrice ??
-            product.sale_price ??
-            product.purchasePrice ??
-            product.purchase_price ??
-            0
-          );
-
           // New row (all IMEIs get new rows, or first time bulk item)
           const itemEntry = {
             id: uid(),
@@ -635,7 +636,9 @@ const Ledger = () => {
             description: `${product.name}`,
             fullName: product.name,
             qty: 1,
-            rate: itemRate,
+            rate: isRep ? 0 : defaultPrice,
+            defaultPrice,
+            isReplacement: isRep,
             dis: "",
             deal: "",
             lp: "",
@@ -671,11 +674,11 @@ const Ledger = () => {
     focusScanIfFree();
   };
 
-  // ── Recompute invoice header totals from its child items ──────────────────
+  // ── Recompute invoice header totals from its child items (replacement items stay Rs 0) ──
   const updateInvoiceTotals = (allEntries, invId) => {
     const children = allEntries.filter((e) => e.parentInvoiceId === invId);
-    const totalDebit = children.reduce((s, c) => s + Number(c.qty || 0) * Number(c.rate || 0), 0);
-    const totalPcs = children.reduce((s, c) => s + Number(c.qty || 0), 0);
+    const totalDebit = children.reduce((s, c) => s + (c.isReplacement ? 0 : Number(c.qty || 0) * Number(c.rate || 0)), 0);
+    const totalPcs = children.reduce((s, c) => s + (c.isReplacement ? 0 : Number(c.qty || 0)), 0);
 
     return allEntries.map((e) => {
       if (e.id === invId) {
@@ -749,13 +752,13 @@ const Ledger = () => {
   };
 
   // ── Checkout & Finalize Invoice ────────────────────────────────────────────
-  // Item lines of an invoice with no rate (0 or empty). A bill cannot be checked out until each has one.
+  // Item lines of an invoice with no rate (0 or empty). Replacement items do not need a rate.
   const missingRateLines = (list, invId) =>
-    invId ? list.filter((e) => e.type === "item" && e.parentInvoiceId === invId && !(Number(e.rate) > 0)) : [];
+    invId ? list.filter((e) => e.type === "item" && e.parentInvoiceId === invId && !e.isReplacement && !(Number(e.rate) > 0)) : [];
   const rateLineNames = (lines) =>
     [...new Set(lines.map((e) => e.fullName || (e.description || "").split(" (")[0] || "Item"))];
 
-  const handleCheckoutClick = () => {
+  const handleCheckoutClick = async () => {
     if (!currentInvoiceId) {
       alert("Please start a New Invoice and scan items first.");
       return;
@@ -765,6 +768,47 @@ const Ledger = () => {
     const invoiceItems = entries.filter(e => e.type === "item" && e.parentInvoiceId === currentInvoiceId);
     if (invoiceItems.length === 0) {
       alert("Please add items to the invoice before checking out.");
+      return;
+    }
+
+    const billItems = invoiceItems.filter((e) => !e.isReplacement);
+    const replaceItems = invoiceItems.filter((e) => e.isReplacement);
+
+    // Replacement-only: deduct from inventory directly without creating or showing a customer bill
+    if (billItems.length === 0 && replaceItems.length > 0) {
+      if (isSubmitting || submittingRef.current) return;
+      const invoiceHeader = entries.find((e) => e.id === currentInvoiceId);
+      if (!invoiceHeader) return;
+      const repPayload = replaceItems
+        .filter((item) => item.productId)
+        .map((item) => ({
+          productId: item.productId,
+          qty: Number(item.qty || 1),
+          imeis: item.imeisArray && item.imeisArray.length > 0 ? item.imeisArray : item.imei ? [item.imei] : [],
+        }));
+      submittingRef.current = true;
+      setIsSubmitting(true);
+      try {
+        if (repPayload.length > 0) {
+          const res = await replaceLedgerStock(repPayload);
+          if (!res) return;
+        }
+        const repPcs = replaceItems.reduce((s, i) => s + Number(i.qty || 1), 0);
+        changeEntries((prev) =>
+          prev.map((e) =>
+            e.id === invoiceHeader.id
+              ? { ...e, saleId: "replaced", debit: 0, description: `Replacement (No bill · -Stock);TPcs:${repPcs}` }
+              : e
+          )
+        );
+        setInvoice(null);
+        setScanInput("");
+        setScanStatus({ type: "success", message: `✓ Replaced ${repPcs} item(s) — deducted from inventory (not added to bill).` });
+        focusScan();
+      } finally {
+        submittingRef.current = false;
+        setIsSubmitting(false);
+      }
       return;
     }
 
@@ -805,10 +849,12 @@ const Ledger = () => {
 
     const invoiceHeader = entries.find(e => e.id === currentInvoiceId);
     const invoiceItems = entries.filter(e => e.type === "item" && e.parentInvoiceId === currentInvoiceId);
+    const billItems = invoiceItems.filter((e) => !e.isReplacement);
+    const replaceItems = invoiceItems.filter((e) => e.isReplacement);
 
-    if (!invoiceHeader || invoiceItems.length === 0) return;
+    if (!invoiceHeader || billItems.length === 0) return;
 
-    // Every line needs a rate; a 0 rate would sell the item for nothing
+    // Every non-replacement line needs a rate; a 0 rate would sell the item for nothing
     const noRate = missingRateLines(entries, currentInvoiceId);
     if (noRate.length > 0) {
       alert(`Please enter a rate for: ${rateLineNames(noRate).join(", ")}`);
@@ -820,8 +866,8 @@ const Ledger = () => {
       customerObj = allCustomers.find(c => c.id === selectedCustomer);
     }
 
-    // Map ledger items to standard cart items format for backend
-    const cartItems = invoiceItems.map(item => {
+    // Map only non-replacement ledger items to cart items (replacements never show in bill or total)
+    const cartItems = billItems.map(item => {
       const pid = item.productId || null;
       let isManual = !pid;
       return {
@@ -879,6 +925,20 @@ const Ledger = () => {
     setIsSubmitting(true);
     let recorded;
     try {
+      // Deduct any replacement items from inventory without adding them to the customer bill
+      if (replaceItems.length > 0) {
+        const repPayload = replaceItems
+          .filter((item) => item.productId)
+          .map((item) => ({
+            productId: item.productId,
+            qty: Number(item.qty || 1),
+            imeis: item.imeisArray && item.imeisArray.length > 0 ? item.imeisArray : item.imei ? [item.imei] : [],
+          }));
+        if (repPayload.length > 0) {
+          const repRes = await replaceLedgerStock(repPayload);
+          if (!repRes) return;
+        }
+      }
       recorded = await recordSale(saleData);
     } finally {
       submittingRef.current = false;
@@ -889,7 +949,7 @@ const Ledger = () => {
 
     // Link the ledger invoice to its saved sale so it is not re-opened after a refresh,
     // and give the header the real bill number the database issued
-    const totalPcs = invoiceItems.reduce((s, i) => s + Number(i.qty || 0), 0);
+    const totalPcs = billItems.reduce((s, i) => s + Number(i.qty || 0), 0);
     const billLabel = recorded.billNumber ? `Sales-${recorded.billNumber}-Ptc.` : "Sales (saved)";
     changeEntries((prev) =>
       prev.map((e) =>
@@ -1007,8 +1067,8 @@ const Ledger = () => {
   const recalculateInvoiceTotal = (entriesList, invId) => {
     if (!invId) return entriesList;
     const children = entriesList.filter((e) => e.parentInvoiceId === invId);
-    const totalDebit = children.reduce((s, c) => s + Number(c.qty || 0) * Number(c.rate || 0), 0);
-    const totalPcs = children.reduce((s, c) => s + Number(c.qty || 0), 0);
+    const totalDebit = children.reduce((s, c) => s + (c.isReplacement ? 0 : Number(c.qty || 0) * Number(c.rate || 0)), 0);
+    const totalPcs = children.reduce((s, c) => s + (c.isReplacement ? 0 : Number(c.qty || 0)), 0);
 
     return entriesList.map((e) => {
       if (e.id === invId) {
@@ -1020,8 +1080,32 @@ const Ledger = () => {
     });
   };
 
+  // Toggle an open item row between normal sale item and replacement (no bill, -stock)
+  const toggleReplacement = (targetRow) => {
+    setEntries((prev) => {
+      if (isLockedEntry(prev, targetRow)) return prev;
+      const ids = targetRow.groupIds || [targetRow.id];
+      const nextRep = !targetRow.isReplacement;
+      const updated = prev.map((e) => {
+        if (!ids.includes(e.id)) return e;
+        const prod = e.productId ? products.find((p) => p.id === e.productId) : null;
+        const fallbackDefault = Number(
+          e.defaultPrice ?? prod?.salePrice ?? prod?.sale_price ?? prod?.purchasePrice ?? prod?.purchase_price ?? 0
+        );
+        return {
+          ...e,
+          isReplacement: nextRep,
+          defaultPrice: fallbackDefault,
+          rate: nextRep ? 0 : fallbackDefault,
+        };
+      });
+      return recalculateInvoiceTotal(updated, targetRow.parentInvoiceId);
+    });
+  };
+
   // ── Rate Change Handler for Ledger Rows ──
   const handleRateChange = (targetRow, newRateStr) => {
+    if (targetRow.isReplacement) return;
     // Empty while a new rate is typed (a scan of the same item then leaves the box alone)
     const newRate = String(newRateStr) === "" ? "" : Math.max(0, Number(newRateStr) || 0);
     setEntries((prev) => {
@@ -1152,7 +1236,7 @@ const Ledger = () => {
     visibleEntries.forEach((e) => {
       const qty = Number(e.qty || 0);
       const rate = Number(e.rate || 0);
-      const computedAmount = e.type === "item" ? qty * rate : null;
+      const computedAmount = e.type === "item" ? (e.isReplacement ? 0 : qty * rate) : null;
       const debit = Number(e.debit || 0);
       const credit = Number(e.credit || 0);
 
@@ -1176,9 +1260,10 @@ const Ledger = () => {
   const lockedInvoiceIds = new Set(entries.filter((e) => e.type === "invoice" && e.saleId).map((e) => e.id));
 
   // Live paid / due preview for the checkout modal (also the "This bill" total: the current invoice only)
-  const checkoutTotal = entries
-    .filter((e) => e.type === "item" && e.parentInvoiceId === currentInvoiceId)
-    .reduce((s, e) => s + Number(e.qty || 1) * Number(e.rate || 0), 0);
+  const currentBillItems = entries.filter((e) => e.type === "item" && e.parentInvoiceId === currentInvoiceId && !e.isReplacement);
+  const currentReplaceItems = entries.filter((e) => e.type === "item" && e.parentInvoiceId === currentInvoiceId && e.isReplacement);
+  const isReplacementOnlyInvoice = currentBillItems.length === 0 && currentReplaceItems.length > 0;
+  const checkoutTotal = currentBillItems.reduce((s, e) => s + Number(e.qty || 1) * Number(e.rate || 0), 0);
   const checkoutCalc = checkoutAmounts(checkoutTotal);
   const checkoutDue = checkoutCalc.due;
   const needsCustomer = checkoutDue > 0 && !selectedCustomer;
@@ -1190,7 +1275,7 @@ const Ledger = () => {
     const invoiceGroups = {};
     rows.forEach((row) => {
       if (row.type === "item" && row.parentInvoiceId && row.productId) {
-        const key = `${row.parentInvoiceId}_${row.productId}`;
+        const key = `${row.parentInvoiceId}_${row.productId}_${row.isReplacement ? "rep" : "sale"}`;
         if (!invoiceGroups[key]) {
           // All IMEIs of the row (imeisArray), not only the first one in row.imei
           const newRow = { ...row, imeisArray: [...itemImeis(row)], groupIds: [row.id] };
@@ -1240,6 +1325,26 @@ const Ledger = () => {
   const noRateIds = new Set(noRateLines.map((e) => e.id));
   const noRateNames = rateLineNames(noRateLines);
 
+  // Loss check: any non-replacement item on the current invoice priced below product purchase price
+  const getRowLoss = (row) => {
+    if (!row || row.type !== "item" || row.isReplacement) return null;
+    const rate = Number(row.rate || 0);
+    if (!(rate > 0) || !row.productId) return null;
+    const prod = products.find((p) => p.id === row.productId);
+    const cost = Number(prod?.purchasePrice || 0);
+    if (!(cost > 0) || rate >= cost) return null;
+    const qty = Number(row.qty || 1);
+    return { cost, unitLoss: cost - rate, totalLoss: (cost - rate) * qty };
+  };
+  const lossLines = currentInvoiceId
+    ? currentBillItems
+        .map((e) => {
+          const loss = getRowLoss(e);
+          return loss ? { ...e, ...loss } : null;
+        })
+        .filter(Boolean)
+    : [];
+
   const completedUdhaar = receiptUdhaar(completedSaleInvoice);
 
   // ── Print ─────────────────────────────────────────────────────────────────
@@ -1272,7 +1377,9 @@ const Ledger = () => {
     const isPayment = row.type === "payment";
     const isActive = !!currentInvoiceId && (row.id === currentInvoiceId || row.parentInvoiceId === currentInvoiceId);
     const locked = lockedInvoiceIds.has(isInvoice ? row.id : row.parentInvoiceId);
-    const needsRate = !locked && row.type === "item" && row.groupIds.some((id) => noRateIds.has(id));
+    const isReplacement = row.type === "item" && Boolean(row.isReplacement);
+    const rowLoss = !locked && !isReplacement ? getRowLoss(row) : null;
+    const needsRate = !locked && !isReplacement && row.type === "item" && row.groupIds.some((id) => noRateIds.has(id));
 
     let displayDesc = row.description;
     if (row.type === "item") {
@@ -1285,7 +1392,7 @@ const Ledger = () => {
     } else if (isInvoice && !row.saleId && String(row.description || "").startsWith("New bill (draft)")) {
       displayDesc = String(row.description).replace(";TPcs:", " · Pcs: ");
     }
-    return { isInvoice, isPayment, isActive, locked, needsRate, displayDesc };
+    return { isInvoice, isPayment, isActive, locked, isReplacement, rowLoss, needsRate, displayDesc };
   };
 
   // Current bill on a phone: one card per line, with Qty and Rate in reach
@@ -1302,7 +1409,7 @@ const Ledger = () => {
     return (
       <ul className="divide-y divide-line" aria-label="Bill lines">
         {groupedRows.map((row) => {
-          const { isInvoice, isActive, locked, needsRate, displayDesc } = describeRow(row);
+          const { isInvoice, isActive, locked, isReplacement, rowLoss, needsRate, displayDesc } = describeRow(row);
           if (isInvoice) {
             return (
               <li key={row.id} className={`flex items-start justify-between gap-3 px-4 py-3 ${isActive ? "bg-brand-50" : "bg-sunken/70"}`}>
@@ -1330,22 +1437,40 @@ const Ledger = () => {
           }
           const qtyEditable = !locked && !row.imei && itemImeis(row).length === 0;
           return (
-            <li key={row.id} className={`px-4 py-3 ${needsRate ? "bg-saffron-50/60" : "bg-surface"}`}>
+            <li key={row.id} className={`px-4 py-3 ${isReplacement ? "bg-brand-50/40" : rowLoss ? "bg-red-50/60" : needsRate ? "bg-saffron-50/60" : "bg-surface"}`}>
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0 text-sm font-medium text-ink break-words">
                   {displayDesc}
+                  {isReplacement && <Badge tone="brand" className="ml-1.5 align-middle">Replace · -Stock (No bill)</Badge>}
                   {needsRate && <Badge tone="saffron" className="ml-1.5 align-middle">Rate needed</Badge>}
+                  {rowLoss && (
+                    <div className="mt-1 flex items-center gap-1 text-xs font-semibold text-red-700">
+                      <AlertCircle size={12} className="shrink-0" />
+                      Selling at a loss! Buy price Rs {fmt(rowLoss.cost)} (Loss: -Rs {fmt(rowLoss.totalLoss)})
+                    </div>
+                  )}
                 </div>
                 {!locked && (
-                  <button
-                    type="button"
-                    onClick={() => row.groupIds.forEach((id) => handleDelete(id))}
-                    aria-label="Delete line"
-                    title="Delete"
-                    className="-mr-2 -mt-1 inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-khata-600 hover:bg-khata-50 transition-colors"
-                  >
-                    <Trash2 size={16} aria-hidden="true" />
-                  </button>
+                  <div className="flex items-center shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => toggleReplacement(row)}
+                      title={isReplacement ? "Switch back to bill item" : "Mark as replacement (no bill, -stock)"}
+                      className={`inline-flex h-9 px-2 items-center gap-1 rounded-lg text-xs font-semibold transition-colors ${isReplacement ? "bg-brand-100 text-brand-700" : "text-muted hover:bg-sunken hover:text-ink"}`}
+                    >
+                      <RotateCcw size={13} aria-hidden="true" />
+                      {isReplacement ? "Bill" : "Replace"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => row.groupIds.forEach((id) => handleDelete(id))}
+                      aria-label="Delete line"
+                      title="Delete"
+                      className="-mr-2 inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-khata-600 hover:bg-khata-50 transition-colors"
+                    >
+                      <Trash2 size={16} aria-hidden="true" />
+                    </button>
+                  </div>
                 )}
               </div>
               <div className="mt-2 grid grid-cols-[4.5rem_1fr_auto] items-end gap-2">
@@ -1367,21 +1492,27 @@ const Ledger = () => {
                   )}
                 </label>
                 <label className="text-xs font-semibold text-ink-soft">
-                  Rate (Rs)
-                  <input
-                    type="number"
-                    min="0"
-                    inputMode="numeric"
-                    value={row.rate !== undefined && row.rate !== null ? row.rate : ""}
-                    onChange={(e) => handleRateChange(row, e.target.value)}
-                    onFocus={(e) => !locked && e.target.select()}
-                    readOnly={locked}
-                    placeholder="Rate"
-                    className={`mt-1 block w-full h-11 rounded-lg px-2 text-right text-base font-semibold text-ink tabular-nums focus:outline-none ${needsRate ? "bg-saffron-50 border-2 border-saffron-500 focus:border-brand-500" : "bg-surface border border-line-strong focus:border-brand-500 focus:ring-2 focus:ring-brand-100"}`}
-                  />
+                  {isReplacement ? "Default Value" : "Rate (Rs)"}
+                  {isReplacement ? (
+                    <span className="mt-1 flex h-11 items-center justify-end px-2 text-sm text-muted tabular-nums">
+                      Rs {fmt(row.defaultPrice || 0)} (No charge)
+                    </span>
+                  ) : (
+                    <input
+                      type="number"
+                      min="0"
+                      inputMode="numeric"
+                      value={row.rate !== undefined && row.rate !== null ? row.rate : ""}
+                      onChange={(e) => handleRateChange(row, e.target.value)}
+                      onFocus={(e) => !locked && e.target.select()}
+                      readOnly={locked}
+                      placeholder="Rate"
+                      className={`mt-1 block w-full h-11 rounded-lg px-2 text-right text-base font-semibold text-ink tabular-nums focus:outline-none ${rowLoss ? "bg-red-50 border-2 border-red-500 text-red-700 focus:border-red-600" : needsRate ? "bg-saffron-50 border-2 border-saffron-500 focus:border-brand-500" : "bg-surface border border-line-strong focus:border-brand-500 focus:ring-2 focus:ring-brand-100"}`}
+                    />
+                  )}
                 </label>
                 <div className="pb-2.5 text-right text-sm font-bold tabular-nums whitespace-nowrap">
-                  Rs {fmt(row.computedAmount)}
+                  {isReplacement ? <span className="text-muted">Rs 0</span> : `Rs ${fmt(row.computedAmount)}`}
                 </div>
               </div>
             </li>
@@ -1437,6 +1568,14 @@ const Ledger = () => {
               <ScanLine size={18} className="text-brand-600" aria-hidden="true" />
               <label htmlFor="ledger-scan" className="text-sm font-semibold text-ink">Scan IMEI or barcode</label>
             </div>
+            <Segmented
+              value={scanMode}
+              onChange={setScanMode}
+              options={[
+                { value: "sale", label: "Sale item" },
+                { value: "replace", label: "Replace (No bill)" },
+              ]}
+            />
             {currentInvoiceId && <Badge tone="brand">Invoice open</Badge>}
             <p role="status" className={`sm:ml-auto flex items-start gap-1.5 text-xs font-semibold ${saveTone}`}>
               <span className={`mt-1 h-2 w-2 shrink-0 rounded-full ${saveDot}`} aria-hidden="true" />
@@ -1468,19 +1607,50 @@ const Ledger = () => {
             {currentInvoiceId && (
               <Button
                 size="lg"
-                icon={CheckCircle2}
+                icon={isReplacementOnlyInvoice ? RotateCcw : CheckCircle2}
                 onClick={handleCheckoutClick}
-                disabled={noRateLines.length > 0}
+                disabled={isSubmitting || noRateLines.length > 0}
                 title={noRateLines.length > 0 ? "Enter a rate for every item first" : undefined}
                 className="w-full sm:w-auto"
               >
-                Checkout · Rs {fmt(checkoutTotal)}
+                {isReplacementOnlyInvoice
+                  ? `Confirm replacement · -Stock (No bill)`
+                  : `Checkout · Rs ${fmt(checkoutTotal)}`}
               </Button>
             )}
           </div>
-          <p className="text-xs text-muted">Several codes at once? Paste them separated by spaces or commas.</p>
+          <p className="text-xs text-muted">
+            {scanMode === "replace"
+              ? "Replace mode: scanned products use default value, deduct from inventory, and are NOT added to the bill or total."
+              : "Several codes at once? Paste them separated by spaces or commas."}
+          </p>
+
+          {/* Loss warning when sell price is below buy price */}
+          {lossLines.length > 0 && (
+            <div role="alert" className="flex items-start gap-2 rounded-xl border border-red-300 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">
+              <AlertCircle size={14} className="shrink-0 mt-0.5 text-red-600" aria-hidden="true" />
+              <span>
+                Selling at a loss:{" "}
+                {lossLines
+                  .map((l) => `${l.fullName || l.description} (Sell Rs ${fmt(l.rate)} < Buy Rs ${fmt(l.cost)}, Loss: -Rs ${fmt(l.totalLoss)})`)
+                  .join(" · ")}
+              </span>
+            </div>
+          )}
 
           {/* Lines without a rate block the checkout */}
+          {lossLines.length > 0 && (
+            <div role="alert" className="flex items-start gap-2 rounded-xl border border-red-300 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">
+              <AlertCircle size={14} className="shrink-0 mt-0.5 text-red-600" aria-hidden="true" />
+              <span>
+                Selling at a loss:{" "}
+                {lossLines
+                  .map((l) => `${l.fullName || l.description} (Sell Rs ${fmt(l.rate)} < Buy Rs ${fmt(l.cost)}, Loss: -Rs ${fmt(l.totalLoss)})`)
+                  .join(" · ")}
+              </span>
+            </div>
+          )}
+
           {noRateLines.length > 0 && (
             <div className="flex items-start gap-2 rounded-xl border border-saffron-200 bg-saffron-50 px-3 py-2 text-xs font-semibold text-saffron-700">
               <AlertCircle size={14} className="shrink-0 mt-0.5" aria-hidden="true" />
@@ -1582,13 +1752,17 @@ const Ledger = () => {
               {/* Data Rows */}
               {(() => {
                 return groupedRows.map((row) => {
-                  const { isInvoice, isPayment, isActive, locked, needsRate, displayDesc } = describeRow(row);
+                  const { isInvoice, isPayment, isActive, locked, isReplacement, rowLoss, needsRate, displayDesc } = describeRow(row);
 
                   const bg = isInvoice
                     ? isActive ? "bg-brand-50" : "bg-sunken/70"
                     : isPayment
                       ? "bg-paid-50"
-                      : needsRate ? "bg-saffron-50/60" : "bg-surface hover:bg-sunken/40";
+                      : isReplacement
+                        ? "bg-brand-50/40"
+                        : rowLoss
+                          ? "bg-red-50/60"
+                          : needsRate ? "bg-saffron-50/60" : "bg-surface hover:bg-sunken/40";
 
                   return (
                     <tr key={row.id} className={`${bg} transition-colors`}>
@@ -1603,7 +1777,16 @@ const Ledger = () => {
                             <Lock size={10} aria-hidden="true" /> Checked out
                           </Badge>
                         )}
+                        {isReplacement && (
+                          <Badge tone="brand" className="ml-1.5 align-middle">Replace · -Stock (No bill)</Badge>
+                        )}
                         {needsRate && <Badge tone="saffron" className="ml-1.5 align-middle print:hidden">Rate needed</Badge>}
+                        {rowLoss && (
+                          <div className="mt-0.5 flex items-center gap-1 text-[11px] font-semibold text-red-700 print:hidden">
+                            <AlertCircle size={11} className="shrink-0" aria-hidden="true" />
+                            <span>Loss: sell Rs {fmt(row.rate)} &lt; buy Rs {fmt(rowLoss.cost)} (-Rs {fmt(rowLoss.totalLoss)})</span>
+                          </div>
+                        )}
                       </td>
                       <td className={`${cellC} px-1 py-1`}>
                         {!isInvoice && !isPayment && !row.imei ? (
@@ -1627,7 +1810,11 @@ const Ledger = () => {
                         )}
                       </td>
                       <td className={`${cellR} px-1 py-1`}>
-                        {!isInvoice && !isPayment ? (
+                        {!isInvoice && !isPayment && isReplacement ? (
+                          <span className="text-[11px] text-muted tabular-nums" title="Default value (not charged on bill)">
+                            Default Rs {fmt(row.defaultPrice || 0)}
+                          </span>
+                        ) : !isInvoice && !isPayment ? (
                           <input
                             type="number"
                             min="0"
@@ -1637,9 +1824,9 @@ const Ledger = () => {
                             onKeyDown={(e) => e.key === "Enter" && focusScan()}
                             readOnly={locked}
                             aria-label="Rate"
-                            className={`w-24 h-9 rounded-lg px-2 text-right font-semibold text-ink tabular-nums focus:outline-none transition-colors ${locked ? "bg-transparent border border-transparent cursor-default" : needsRate ? "bg-saffron-50 border-2 border-saffron-500 focus:border-brand-500 focus:ring-2 focus:ring-saffron-100" : "bg-surface border border-line-strong focus:border-brand-500 focus:ring-2 focus:ring-brand-100"}`}
+                            className={`w-24 h-9 rounded-lg px-2 text-right font-semibold text-ink tabular-nums focus:outline-none transition-colors ${locked ? "bg-transparent border border-transparent cursor-default" : rowLoss ? "bg-red-50 border-2 border-red-500 text-red-700 focus:border-red-600" : needsRate ? "bg-saffron-50 border-2 border-saffron-500 focus:border-brand-500 focus:ring-2 focus:ring-saffron-100" : "bg-surface border border-line-strong focus:border-brand-500 focus:ring-2 focus:ring-brand-100"}`}
                             placeholder="Rate"
-                            title={locked ? "Checked out — cannot be edited" : needsRate ? "Rate required — enter the selling price" : "Edit rate"}
+                            title={locked ? "Checked out — cannot be edited" : rowLoss ? `Loss: below buy price Rs ${fmt(rowLoss.cost)}` : needsRate ? "Rate required — enter the selling price" : "Edit rate"}
                           />
                         ) : (
                           ""
@@ -1649,7 +1836,7 @@ const Ledger = () => {
                       <td className={cellC}>{row.deal || ""}</td>
                       <td className={cellC}>{row.lp || ""}</td>
                       <td className={cellR}>
-                        {!isInvoice && !isPayment && row.computedAmount ? fmt(row.computedAmount) : ""}
+                        {!isInvoice && !isPayment ? (isReplacement ? "0" : row.computedAmount ? fmt(row.computedAmount) : "") : ""}
                       </td>
                       <td className={`${cellR} font-semibold`}>
                         {row.debit ? fmt(row.debit) : ""}
@@ -1662,15 +1849,28 @@ const Ledger = () => {
                       </td>
                       <td className={`${cell} px-1 py-1 text-center print:hidden`}>
                         {!locked && (isAdmin || !isPayment) ? (
-                          <button
-                            type="button"
-                            onClick={() => row.groupIds.forEach(id => handleDelete(id))}
-                            aria-label="Delete row"
-                            title="Delete"
-                            className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-khata-600 hover:bg-khata-50 transition-colors"
-                          >
-                            <Trash2 size={15} aria-hidden="true" />
-                          </button>
+                          <div className="inline-flex items-center gap-0.5">
+                            {!isInvoice && !isPayment && (
+                              <button
+                                type="button"
+                                onClick={() => toggleReplacement(row)}
+                                aria-label={isReplacement ? "Switch back to sale item" : "Mark as replacement"}
+                                title={isReplacement ? "Switch back to sale item" : "Replace (no bill, -stock)"}
+                                className={`inline-flex h-8 w-8 items-center justify-center rounded-lg transition-colors ${isReplacement ? "bg-brand-100 text-brand-700" : "text-muted hover:bg-sunken hover:text-ink"}`}
+                              >
+                                <RotateCcw size={14} aria-hidden="true" />
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => row.groupIds.forEach(id => handleDelete(id))}
+                              aria-label="Delete row"
+                              title="Delete"
+                              className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-khata-600 hover:bg-khata-50 transition-colors"
+                            >
+                              <Trash2 size={15} aria-hidden="true" />
+                            </button>
+                          </div>
                         ) : locked ? (
                           <span className="inline-flex h-9 w-9 items-center justify-center text-muted" title="Checked out — cannot be edited">
                             <Lock size={14} aria-hidden="true" />
@@ -2063,6 +2263,18 @@ const Ledger = () => {
             <Field label="Due date (optional)" htmlFor="checkout-due">
               <Input id="checkout-due" type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} />
             </Field>
+          )}
+
+          {lossLines.length > 0 && (
+            <div role="alert" className="flex items-start gap-2 rounded-xl border border-red-300 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">
+              <AlertCircle size={14} className="shrink-0 mt-0.5 text-red-600" aria-hidden="true" />
+              <span>
+                Selling at a loss:{" "}
+                {lossLines
+                  .map((l) => `${l.fullName || l.description} (Sell Rs ${fmt(l.rate)} < Buy Rs ${fmt(l.cost)}, Loss: -Rs ${fmt(l.totalLoss)})`)
+                  .join(" · ")}
+              </span>
+            </div>
           )}
 
           {noRateLines.length > 0 && (

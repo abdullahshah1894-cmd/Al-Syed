@@ -24,7 +24,7 @@ export default defineConfig([
     languageOptions: { sourceType: 'commonjs', globals: globals.node },
   },
   {
-    files: ['tests/**/*.js', 'vite.config.js', 'eslint.config.js'],
+    files: ['api/**/*.js', 'tests/**/*.js', 'vite.config.js', 'eslint.config.js'],
     extends: [js.configs.recommended],
     languageOptions: { globals: globals.node },
   },

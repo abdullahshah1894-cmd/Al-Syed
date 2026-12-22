@@ -29,6 +29,7 @@ test_*.cjs
 test_*.js
 backend/wipe_db*.js
 *.local
+.vercel/
 
 # Uploads & media
 uploads/
